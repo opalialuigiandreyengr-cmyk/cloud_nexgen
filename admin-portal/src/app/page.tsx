@@ -34,6 +34,7 @@ export default async function HomePage({
   }
 
   const today = getManilaDateString(0);
+  const ytdStart = `${today.slice(0, 4)}-01-01`;
 
   const [orgRes, storesRes, hbRes, sumRes, auditRes] = await Promise.all([
     supabase.from("organizations").select("id, name, slug, status").limit(1),
@@ -45,7 +46,7 @@ export default async function HomePage({
     supabase
       .from("daily_summaries")
       .select("*")
-      .gte("business_date", today)
+      .gte("business_date", ytdStart)
       .lte("business_date", today)
       .order("business_date", { ascending: false }),
     supabase
