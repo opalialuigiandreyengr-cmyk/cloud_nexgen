@@ -45,6 +45,7 @@ Deno.serve(async (req: Request) => {
       payment_breakdown: body?.payment_breakdown || {},
       order_types: body?.order_types || {},
       top_items: Array.isArray(body?.top_items) ? body.top_items : [],
+      crew_performance: Array.isArray(body?.crew_performance) ? body.crew_performance : [],
       latest_z_counter: latestZ?.z_counter != null ? Math.trunc(Number(latestZ.z_counter)) : null,
       latest_ngrt: latestZ?.current_ngrt != null ? Number(latestZ.current_ngrt) : null,
       latest_z_timestamp: latestZ?.timestamp ? String(latestZ.timestamp) : null,

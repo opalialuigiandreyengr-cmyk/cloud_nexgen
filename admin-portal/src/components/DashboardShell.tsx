@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Store as StoreIcon,
   TrendingUp,
+  Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -162,6 +163,7 @@ export default function DashboardShell({
     const payments: Record<string, { count: number; amount: number }> = {};
     const orderTypes: Record<string, { count: number; amount: number }> = {};
     const topItemsMap = new Map<string, { name: string; qty: number; revenue: number }>();
+    const crewMap = new Map<string, { name: string; orders: number; net_sales: number }>();
     const dailyMap = new Map<string, { date: string; net: number; gross: number; orders: number }>();
 
     for (const row of filteredSummaries) {
@@ -210,6 +212,15 @@ export default function DashboardShell({
         cur.revenue += Number(item.revenue || 0);
         topItemsMap.set(key, cur);
       }
+
+      for (const crew of row.crew_performance || []) {
+        const key = (crew.name || "").trim().toLowerCase();
+        if (!key) continue;
+        const cur = crewMap.get(key) || { name: crew.name, orders: 0, net_sales: 0 };
+        cur.orders += Number(crew.orders || 0);
+        cur.net_sales += Number(crew.net_sales || 0);
+        crewMap.set(key, cur);
+      }
     }
 
     let prevGross = 0;
@@ -226,6 +237,9 @@ export default function DashboardShell({
     const avgTicket = settledOrders > 0 ? netSales / settledOrders : 0;
     const topItems = Array.from(topItemsMap.values())
       .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 10);
+    const topCrew = Array.from(crewMap.values())
+      .sort((a, b) => b.net_sales - a.net_sales)
       .slice(0, 10);
 
     const paymentEntries = Object.entries(payments).sort(
@@ -254,6 +268,7 @@ export default function DashboardShell({
       paymentEntries,
       orderTypeEntries,
       topItems,
+      topCrew,
       timeline,
     };
   }, [filteredSummaries, previousPeriodSummaries]);
@@ -902,8 +917,8 @@ export default function DashboardShell({
                 )}
               </section>
 
-              {/* Payment Breakdown & Top Items */}
-              <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Payment Breakdown, Top Items & Top Performing Crew */}
+              <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div className="bg-white border border-border rounded-xl p-4">
                   <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
                     <Receipt className="w-4 h-4 text-primary" aria-hidden="true" />
@@ -984,6 +999,52 @@ export default function DashboardShell({
                               </td>
                               <td className="py-2 text-right font-mono font-semibold tabular-nums">
                                 {formatPHP(item.revenue)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+                <div className="bg-white border border-border rounded-xl p-4">
+                  <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
+                    <Users className="w-4 h-4 text-primary" aria-hidden="true" />
+                    Top Performing Crew
+                  </h2>
+                  {totals.topCrew.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-6 text-center">
+                      No crew sales synced in this date range.
+                    </p>
+                  ) : (
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Top performing crew"
+                      className="table-wrapper"
+                    >
+                      <table className="text-xs">
+                        <thead>
+                          <tr className="border-b border-border text-left text-muted-foreground">
+                            <th className="py-2 font-semibold">Crew</th>
+                            <th className="py-2 font-semibold text-right">Orders</th>
+                            <th className="py-2 font-semibold text-right">Net Sales</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {totals.topCrew.map((member) => (
+                            <tr
+                              key={member.name}
+                              className="border-b border-slate-100 last:border-0 hover:bg-muted/50"
+                            >
+                              <td className="py-2 font-medium text-foreground">
+                                {member.name}
+                              </td>
+                              <td className="py-2 text-right font-mono tabular-nums">
+                                {member.orders}
+                              </td>
+                              <td className="py-2 text-right font-mono font-semibold tabular-nums">
+                                {formatPHP(member.net_sales)}
                               </td>
                             </tr>
                           ))}

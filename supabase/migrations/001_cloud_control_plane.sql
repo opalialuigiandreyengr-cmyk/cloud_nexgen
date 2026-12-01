@@ -63,6 +63,7 @@ create table if not exists public.daily_summaries (
     payment_breakdown jsonb not null default '{}'::jsonb,
     order_types jsonb not null default '{}'::jsonb,
     top_items jsonb not null default '[]'::jsonb,
+    crew_performance jsonb not null default '[]'::jsonb,
     latest_z_counter integer null,
     latest_ngrt numeric(14,2) null,
     latest_z_timestamp text null,

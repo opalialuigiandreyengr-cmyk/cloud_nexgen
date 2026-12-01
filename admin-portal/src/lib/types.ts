@@ -39,6 +39,7 @@ export interface DailySummary {
   payment_breakdown: Record<string, { count: number; amount: number }>;
   order_types: Record<string, { count: number; amount: number }>;
   top_items: Array<{ name: string; qty: number; revenue: number }>;
+  crew_performance?: Array<{ name: string; orders: number; net_sales: number }>;
   latest_z_counter: number | null;
   latest_ngrt: number | null;
   latest_z_timestamp: string | null;
