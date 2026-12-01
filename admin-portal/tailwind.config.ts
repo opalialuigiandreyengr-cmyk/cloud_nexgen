@@ -13,10 +13,10 @@ const config: Config = {
         secondary: "#3B82F6",
         accent: "#D97706",
         background: "#F8FAFC",
-        foreground: "#1E3A8A",
-        muted: "#E9EEF6",
+        foreground: "#0F172A",
+        muted: "#F1F5F9",
         "muted-foreground": "#475569",
-        border: "#DBEAFE",
+        border: "#E2E8F0",
         destructive: "#DC2626",
       },
       fontFamily: {

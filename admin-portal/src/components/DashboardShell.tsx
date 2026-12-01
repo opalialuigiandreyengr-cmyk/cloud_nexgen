@@ -46,6 +46,7 @@ interface DashboardShellProps {
 }
 
 type TabKey = "overview" | "audits" | "zreadings";
+type PresetKey = "today" | "yesterday" | "7d" | "30d" | "custom";
 
 export default function DashboardShell({
   userEmail,
@@ -60,6 +61,7 @@ export default function DashboardShell({
 }: DashboardShellProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
+  const [activePreset, setActivePreset] = useState<PresetKey>("today");
   const [selectedStoreId, setSelectedStoreId] = useState<string>("all");
   const [dateFrom, setDateFrom] = useState<string>(initialFrom);
   const [dateTo, setDateTo] = useState<string>(initialTo);
@@ -182,9 +184,10 @@ export default function DashboardShell({
     }
   }
 
-  function applyPreset(daysBack: number, singleDay = false) {
+  function applyPreset(preset: PresetKey, daysBack: number, singleDay = false) {
     const to = singleDay ? getManilaDateString(-daysBack) : getManilaDateString(0);
     const from = getManilaDateString(-daysBack);
+    setActivePreset(preset);
     setDateFrom(from);
     setDateTo(to);
     void refreshData(from, to);
@@ -347,34 +350,27 @@ export default function DashboardShell({
             </select>
 
             <div className="flex items-center gap-1 rounded-lg border border-border bg-white p-0.5">
-              <button
-                type="button"
-                onClick={() => applyPreset(0, true)}
-                className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset(1, true)}
-                className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
-              >
-                Yesterday
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset(6)}
-                className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
-              >
-                7D
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset(29)}
-                className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
-              >
-                30D
-              </button>
+              {(
+                [
+                  { key: "today", label: "Today", days: 0, single: true },
+                  { key: "yesterday", label: "Yesterday", days: 1, single: true },
+                  { key: "7d", label: "7D", days: 6, single: false },
+                  { key: "30d", label: "30D", days: 29, single: false },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => applyPreset(p.key, p.days, p.single)}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                    activePreset === p.key
+                      ? "bg-foreground text-white"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
 
             <div className="flex items-center gap-1.5 text-xs">
@@ -384,6 +380,7 @@ export default function DashboardShell({
                 aria-label="Start date"
                 value={dateFrom}
                 onChange={(e) => {
+                  setActivePreset("custom");
                   setDateFrom(e.target.value);
                   void refreshData(e.target.value, dateTo);
                 }}
@@ -395,6 +392,7 @@ export default function DashboardShell({
                 aria-label="End date"
                 value={dateTo}
                 onChange={(e) => {
+                  setActivePreset("custom");
                   setDateTo(e.target.value);
                   void refreshData(dateFrom, e.target.value);
                 }}
@@ -452,8 +450,31 @@ export default function DashboardShell({
                 </h2>
               </div>
               {stores.length === 0 ? (
-                <div className="bg-white border border-border rounded-xl p-6 text-sm text-muted-foreground">
-                  No stores assigned to your account yet.
+                <div className="bg-white border border-border rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-muted text-muted-foreground flex items-center justify-center shrink-0">
+                      <StoreIcon className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">
+                        No branches linked to this account yet
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {isSuperAdmin
+                          ? "Use the Super-Admin Console to create an organization, add branches, and generate Store API Keys."
+                          : "Ask your Nexgen POS administrator to assign your store branches."}
+                      </p>
+                    </div>
+                  </div>
+                  {isSuperAdmin && (
+                    <Link
+                      href="/super-admin"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      Open Super-Admin
+                    </Link>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

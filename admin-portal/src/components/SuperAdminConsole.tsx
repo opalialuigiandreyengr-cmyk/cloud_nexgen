@@ -163,6 +163,12 @@ export default function SuperAdminConsole({
   }
 
   async function toggleStoreActive(store: AdminStoreRow) {
+    if (store.is_active) {
+      const ok = window.confirm(
+        `Revoke API key for "${store.name}" (${store.store_code})? This branch will stop syncing until re-enabled.`
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       const res = await fetch("/api/super-admin/stores", {
@@ -171,6 +177,34 @@ export default function SuperAdminConsole({
         body: JSON.stringify({ store_id: store.id, is_active: !store.is_active }),
       });
       if (res.ok) await reloadAll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rotateStoreKey(store: AdminStoreRow) {
+    const ok = window.confirm(
+      `Generate a brand-new API key for "${store.name}"? The old key will stop working immediately.`
+    );
+    if (!ok) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/super-admin/stores", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ store_id: store.id, rotate_key: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to rotate key");
+      if (data.raw_api_key) {
+        setGeneratedKey({ storeName: store.name, key: data.raw_api_key });
+        setCopied(false);
+      }
+      setMessage({ type: "ok", text: `Rotated API key for "${store.name}".` });
+      await reloadAll();
+    } catch (err) {
+      setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
     } finally {
       setBusy(false);
     }
@@ -302,10 +336,11 @@ export default function SuperAdminConsole({
               1. Create Organization
             </h2>
             <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-1">
+              <label htmlFor="sa-org-name" className="block text-xs font-medium text-muted-foreground mb-1">
                 Business / Brand Name
               </label>
               <input
+                id="sa-org-name"
                 type="text"
                 required
                 value={orgName}
@@ -524,11 +559,20 @@ export default function SuperAdminConsole({
                         {formatRelativeTime(hb?.last_seen_at)}
                       </td>
                       <td className="py-2 font-mono">{hb?.app_version || "-"}</td>
-                      <td className="py-2 text-right">
+                      <td className="py-2 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
+                          disabled={busy}
+                          onClick={() => void rotateStoreKey(s)}
+                          className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium border border-border bg-white text-foreground hover:bg-muted disabled:opacity-50"
+                        >
+                          Rotate Key
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
                           onClick={() => void toggleStoreActive(s)}
-                          className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold border ${
+                          className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold border disabled:opacity-50 ${
                             s.is_active
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                               : "border-red-200 bg-red-50 text-destructive hover:bg-red-100"
@@ -540,6 +584,13 @@ export default function SuperAdminConsole({
                     </tr>
                   );
                 })}
+                {stores.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">
+                      No stores created yet. Use cards 1–3 above to provision your first client branch.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
