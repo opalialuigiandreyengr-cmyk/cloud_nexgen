@@ -15,6 +15,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { formatRelativeTime, isStoreOnline } from "@/lib/format";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import type { Organization, StoreHeartbeat } from "@/lib/types";
 
 interface AdminStoreRow {
@@ -62,6 +63,13 @@ export default function SuperAdminConsole({
   const [copied, setCopied] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    destructive: boolean;
+    action: () => Promise<void>;
+  } | null>(null);
 
   const hbMap = new Map(heartbeats.map((h) => [h.store_id, h]));
   const orgMap = new Map(orgs.map((o) => [o.id, o]));
@@ -162,52 +170,65 @@ export default function SuperAdminConsole({
     }
   }
 
-  async function toggleStoreActive(store: AdminStoreRow) {
+  function toggleStoreActive(store: AdminStoreRow) {
+    const run = async () => {
+      setBusy(true);
+      try {
+        const res = await fetch("/api/super-admin/stores", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ store_id: store.id, is_active: !store.is_active }),
+        });
+        if (res.ok) await reloadAll();
+      } finally {
+        setBusy(false);
+      }
+    };
+
     if (store.is_active) {
-      const ok = window.confirm(
-        `Revoke API key for "${store.name}" (${store.store_code})? This branch will stop syncing until re-enabled.`
-      );
-      if (!ok) return;
-    }
-    setBusy(true);
-    try {
-      const res = await fetch("/api/super-admin/stores", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ store_id: store.id, is_active: !store.is_active }),
+      setPendingConfirm({
+        title: `Revoke "${store.name}"?`,
+        description: `The store (${store.store_code}) will immediately stop syncing to the cloud until you re-enable it.`,
+        confirmLabel: "Revoke Key",
+        destructive: true,
+        action: run,
       });
-      if (res.ok) await reloadAll();
-    } finally {
-      setBusy(false);
+      return;
     }
+    void run();
   }
 
-  async function rotateStoreKey(store: AdminStoreRow) {
-    const ok = window.confirm(
-      `Generate a brand-new API key for "${store.name}"? The old key will stop working immediately.`
-    );
-    if (!ok) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await fetch("/api/super-admin/stores", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ store_id: store.id, rotate_key: true }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to rotate key");
-      if (data.raw_api_key) {
-        setGeneratedKey({ storeName: store.name, key: data.raw_api_key });
-        setCopied(false);
-      }
-      setMessage({ type: "ok", text: `Rotated API key for "${store.name}".` });
-      await reloadAll();
-    } catch (err) {
-      setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
-    } finally {
-      setBusy(false);
-    }
+  function rotateStoreKey(store: AdminStoreRow) {
+    setPendingConfirm({
+      title: `Rotate API key for "${store.name}"?`,
+      description:
+        "A brand-new STORE_API_KEY will be generated and the old key will stop working immediately.",
+      confirmLabel: "Rotate Key",
+      destructive: false,
+      action: async () => {
+        setBusy(true);
+        setMessage(null);
+        try {
+          const res = await fetch("/api/super-admin/stores", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ store_id: store.id, rotate_key: true }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Failed to rotate key");
+          if (data.raw_api_key) {
+            setGeneratedKey({ storeName: store.name, key: data.raw_api_key });
+            setCopied(false);
+          }
+          setMessage({ type: "ok", text: `Rotated API key for "${store.name}".` });
+          await reloadAll();
+        } catch (err) {
+          setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   }
 
   async function copyKey() {
@@ -223,17 +244,17 @@ export default function SuperAdminConsole({
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="bg-white border-b border-border">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+      <header className="bg-slate-950 text-white border-b border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-primary text-white flex items-center justify-center">
               <ShieldCheck className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
-              <h1 className="text-base font-bold text-foreground">
+              <h1 className="text-base font-bold text-white">
                 Nexgen POS — Super-Admin Console
               </h1>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-slate-400">
                 Provision organizations, store API keys, and client logins ({adminEmail})
               </p>
             </div>
@@ -243,7 +264,7 @@ export default function SuperAdminConsole({
             <button
               type="button"
               onClick={() => void reloadAll()}
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+              className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               Refresh
@@ -513,8 +534,13 @@ export default function SuperAdminConsole({
           <h2 className="text-sm font-bold text-foreground mb-3">
             All Client Stores &amp; Fleet Health
           </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Client stores and fleet health"
+            className="table-wrapper"
+          >
+            <table className="text-xs">
               <thead>
                 <tr className="border-b border-border text-left text-muted-foreground">
                   <th className="py-2 font-medium">Organization</th>
@@ -596,6 +622,20 @@ export default function SuperAdminConsole({
           </div>
         </section>
       </main>
+
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title={pendingConfirm?.title || ""}
+        description={pendingConfirm?.description || ""}
+        confirmLabel={pendingConfirm?.confirmLabel || "Confirm"}
+        destructive={pendingConfirm?.destructive}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const action = pendingConfirm?.action;
+          setPendingConfirm(null);
+          if (action) void action();
+        }}
+      />
     </div>
   );
 }

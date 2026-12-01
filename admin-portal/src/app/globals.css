@@ -28,6 +28,44 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Native <dialog> scroll containment (Modern Web Guidance: dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgb(15 23 42 / 0.45);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive table container with sticky header */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(520px, 72vh);
+  container-type: inline-size;
+}
+
+.table-wrapper table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+
+.table-wrapper thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: #ffffff;
+}
+
+/* Container-aware branch card */
+.branch-card {
+  container-type: inline-size;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
