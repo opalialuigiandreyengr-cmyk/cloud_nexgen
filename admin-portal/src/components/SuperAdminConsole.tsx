@@ -215,11 +215,11 @@ export default function SuperAdminConsole({
               Refresh
             </button>
             <Link
-              href="/"
+              href="/?view=owner"
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
             >
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              Back to Dashboard
+              Owner View
             </Link>
           </div>
         </div>

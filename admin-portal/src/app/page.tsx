@@ -13,7 +13,11 @@ import type {
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string }>;
+}) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -21,6 +25,12 @@ export default async function HomePage() {
 
   if (!user) {
     redirect("/login");
+  }
+
+  const params = await searchParams;
+  const superAdmin = isSuperAdminEmail(user.email);
+  if (superAdmin && params?.view !== "owner") {
+    redirect("/super-admin");
   }
 
   const today = getManilaDateString(0);
@@ -54,7 +64,7 @@ export default async function HomePage() {
   return (
     <DashboardShell
       userEmail={user.email || ""}
-      isSuperAdmin={isSuperAdminEmail(user.email)}
+      isSuperAdmin={superAdmin}
       organization={organization}
       stores={stores}
       heartbeats={heartbeats}
