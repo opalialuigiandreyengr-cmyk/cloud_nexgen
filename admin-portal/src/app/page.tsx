@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import DashboardShell from "@/components/DashboardShell";
 import { getManilaDateString } from "@/lib/format";
 import { isSuperAdminEmail } from "@/lib/supabase/admin";
@@ -12,6 +13,7 @@ import type {
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { other: { "text-scale": "scale" } };
 
 export default async function HomePage({
   searchParams,

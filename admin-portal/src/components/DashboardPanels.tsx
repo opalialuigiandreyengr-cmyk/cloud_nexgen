@@ -81,7 +81,7 @@ export function SalesChart({
   const tabDate = series.some(([date]) => date === focusedDate)
     ? focusedDate
     : series[series.length - 1][0];
-  const columnWidth = series.length > 10 ? 17 : 30;
+  const columnWidth = series.length > 10 ? 24 : 30;
   const segments: { x: number; y: number }[][] = [];
   for (let index = 0; index < series.length; index++) {
     const value = series[index][1];
@@ -92,16 +92,30 @@ export function SalesChart({
       y: 200 - percent(value) * 2,
     });
   }
-  const activeIndex = series.findIndex(
-    ([date]) =>
-      date ===
-      (hoveredDate || inspectedDay || focusedDate || values.at(-1)?.[0]),
+  const inspectedIndex = series.findIndex(
+    ([date]) => date === (hoveredDate || inspectedDay || focusedDate),
   );
+  const activeIndex =
+    inspectedIndex < 0
+      ? series.findLastIndex(([, value]) => value !== undefined)
+      : inspectedIndex;
   const activePoint = series[activeIndex];
   const labelStep = Math.ceil(series.length / 9);
 
   return (
     <div className="sales-chart">
+      {activePoint && (
+        <div className="chart-readout" aria-hidden="true">
+          <time dateTime={activePoint[0]}>
+            {formatBusinessDate(activePoint[0], true)}
+          </time>
+          <strong>
+            {activePoint[1] === undefined
+              ? "No sales summary"
+              : formatPHP(activePoint[1])}
+          </strong>
+        </div>
+      )}
       <div
         className="chart-scroll"
         ref={scrollRef}
@@ -111,7 +125,7 @@ export function SalesChart({
         <div
           className="chart-visual"
           style={{
-            minWidth: `max(100%, ${series.length * columnWidth + 44}px)`,
+            minWidth: `max(100%, calc(${series.length * columnWidth}px + 3.25rem))`,
           }}
         >
           <div className="chart-scale" aria-hidden="true">
@@ -174,12 +188,6 @@ export function SalesChart({
                 );
               })}
             </svg>
-            {activePoint && activePoint[1] !== undefined && (
-              <div className="chart-readout" aria-hidden="true">
-                <strong>{formatPHP(activePoint[1])}</strong>
-                <span>{formatBusinessDate(activePoint[0], true)}</span>
-              </div>
-            )}
             <div
               className="chart-series"
               role="group"
@@ -193,7 +201,6 @@ export function SalesChart({
                   tabIndex={tabDate === date ? 0 : -1}
                   aria-label={`${formatBusinessDate(date, true)}, ${value === undefined ? "no summary" : formatPHP(value)}`}
                   aria-pressed={inspectedDay === date}
-                  title={`${formatBusinessDate(date, true)} · ${value === undefined ? "No summary" : formatPHP(value)}`}
                   onFocus={() => setFocusedDate(date)}
                   onPointerEnter={() => setHoveredDate(date)}
                   onPointerLeave={() => setHoveredDate(null)}
@@ -292,7 +299,9 @@ export function Breakdown({
             <li key={name}>
               <div>
                 <span className="breakdown-name">
-                  {name.replace(/[_-]/g, " ")}{" "}
+                  {name.toLowerCase().replace(/[\s_-]/g, "") === "dinein"
+                    ? "Dine-in"
+                    : name.replace(/[_-]/g, " ")}{" "}
                   <small>({count.toLocaleString("en-PH")})</small>
                 </span>
                 <strong>{formatPHP(amount)}</strong>

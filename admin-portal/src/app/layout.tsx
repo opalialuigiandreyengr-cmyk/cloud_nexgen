@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "./fonts/space-grotesk.css";
 import "./globals.css";
 import "./owner-dashboard.css";
 

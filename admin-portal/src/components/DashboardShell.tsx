@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -649,11 +649,9 @@ export default function DashboardShell({
                   ))}
                 </div>
                 <details className="date-disclosure">
-                  <summary>
+                  <summary aria-label={`Custom reporting dates, ${period}`}>
                     <CalendarDays size={17} aria-hidden="true" />
-                    {formatBusinessDate(dateFrom, true)}
-                    {dateFrom !== dateTo &&
-                      ` – ${formatBusinessDate(dateTo, true)}`}
+                    {period}
                   </summary>
                   <form
                     onSubmit={async (event) => {
@@ -742,59 +740,69 @@ export default function DashboardShell({
         <>
           <section className="owner-metrics" aria-label="Sales totals">
             <Metric
-              label="Gross Sales"
+              label="Gross sales"
               icon={BarChart3}
               value={formatPHP(totals.grossSales)}
               detail={`VAT: ${formatPHP(totals.vatAmount)}`}
               trend={totals.grossTrend}
-              featured
             />
             <Metric
-              label="Net Sales"
+              label="Net sales"
               icon={Layers3}
               value={formatPHP(totals.netSales)}
               detail={`Avg ticket: ${formatPHP(totals.avgTicket)}`}
               trend={totals.netTrend}
+              featured
             />
             <Metric
-              label="Total Orders"
+              label="Orders"
               icon={ShoppingBag}
               value={totals.settledOrders.toLocaleString("en-PH")}
               detail={`${onlineCount}/${branches.length} branches online`}
               trend={totals.ordersTrend}
             />
             <Metric
-              label="Discounts & Voids"
+              label="Discounts & voids"
               icon={Tag}
               value={formatPHP(totals.discountAmount)}
               detail={`Voids: ${totals.voidCount} (${formatPHP(totals.voidAmount)})`}
               trend={totals.discountTrend}
+              neutralTrend
             />
           </section>
 
           <section className="owner-periods" aria-label="Calendar totals">
             {[
-              { label: "Month-to-Date (MTD)", data: mtdYtd.mtd },
-              { label: "Year-to-Date (YTD)", data: mtdYtd.ytd },
+              { label: "Month to date", data: mtdYtd.mtd },
+              { label: "Year to date", data: mtdYtd.ytd },
             ].map(({ label, data }) => (
               <div className="owner-period" key={label}>
                 <h2>
-                  <CalendarDays size={21} aria-hidden="true" />
+                  <CalendarDays size={16} aria-hidden="true" />
                   {label}
                 </h2>
                 <div className="owner-period-body">
                   <div>
-                    <strong>{formatPHP(data.net)}</strong>
-                    <p>Gross: {formatPHP(data.gross)}</p>
+                    <ReportValue
+                      label="Net sales"
+                      value={formatPHP(data.net)}
+                    />
+                    <p>Gross sales {formatPHP(data.gross)}</p>
                   </div>
                   <dl>
                     <div>
                       <dt>Orders</dt>
-                      <dd>{data.orders.toLocaleString("en-PH")}</dd>
+                      <dd>
+                        <ReportValue
+                          value={data.orders.toLocaleString("en-PH")}
+                        />
+                      </dd>
                     </div>
                     <div>
                       <dt>Discounts</dt>
-                      <dd>{formatPHP(data.discounts)}</dd>
+                      <dd>
+                        <ReportValue value={formatPHP(data.discounts)} />
+                      </dd>
                     </div>
                   </dl>
                 </div>
@@ -804,7 +812,7 @@ export default function DashboardShell({
 
           <div className="owner-chart-row">
             <Panel
-              title="Daily Net Sales Trend"
+              title="Daily net sales"
               icon={TrendingUp}
               className="owner-trend"
               action={
@@ -1266,6 +1274,7 @@ function Metric({
   detail,
   trend,
   featured = false,
+  neutralTrend = false,
 }: {
   label: string;
   icon: LucideIcon;
@@ -1273,6 +1282,7 @@ function Metric({
   detail?: string;
   trend: number | null;
   featured?: boolean;
+  neutralTrend?: boolean;
 }) {
   const direction = !trend ? "flat" : trend < 0 ? "down" : "up";
   const Icon =
@@ -1283,15 +1293,17 @@ function Metric({
         : ArrowUpRight;
   return (
     <div className="owner-metric" data-featured={featured}>
-      <div className="owner-metric-heading">
-        <h2>
-          <LabelIcon size={21} aria-hidden="true" />
-          {label}
-        </h2>
+      <h2>
+        <LabelIcon size={17} aria-hidden="true" />
+        {label}
+      </h2>
+      <ReportValue value={value} />
+      <div className="owner-metric-foot">
+        {detail && <p>{detail}</p>}
         {trend !== null && (
           <span
             className="metric-trend"
-            data-direction={direction}
+            data-direction={neutralTrend ? "flat" : direction}
             title="Compared with the previous period"
           >
             <Icon size={14} aria-hidden="true" />
@@ -1300,8 +1312,17 @@ function Metric({
           </span>
         )}
       </div>
-      <strong>{value}</strong>
-      {detail && <p>{detail}</p>}
     </div>
+  );
+}
+
+function ReportValue({ value, label }: { value: string; label?: string }) {
+  return (
+    <span className="report-value">
+      {label && <span className="sr-only">{label} </span>}
+      <strong style={{ "--value-length": value.length } as CSSProperties}>
+        {value}
+      </strong>
+    </span>
   );
 }
