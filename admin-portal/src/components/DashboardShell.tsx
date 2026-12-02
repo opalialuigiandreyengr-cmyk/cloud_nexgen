@@ -4,31 +4,48 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Activity,
-  AlertTriangle,
+  AlertCircle,
   ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
   BarChart3,
-  Building2,
-  Calendar,
+  Boxes,
+  CreditCard,
+  House,
+  Layers3,
+  Minus,
+  CalendarDays,
   Download,
   FileSpreadsheet,
-  Layers,
-  LogOut,
-  Receipt,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
+  ShoppingBag,
+  Star,
   Store as StoreIcon,
+  Tag,
   TrendingUp,
   Users,
+  Wifi,
+  type LucideIcon,
 } from "lucide-react";
+import {
+  EmptyState,
+  Panel,
+  PortalFrame,
+  Status,
+  Table,
+  useReportingClock,
+} from "@/components/PortalUi";
+import { SalesChart, Breakdown, Rankings } from "@/components/DashboardPanels";
+import { BranchRegister } from "@/components/BranchRegister";
 import { createClient } from "@/lib/supabase/client";
 import {
   formatPHP,
+  formatBusinessDate,
+  formatManilaTime,
   formatRelativeTime,
   getManilaDateString,
-  isStoreOnline,
+  getStoreSyncStatus,
 } from "@/lib/format";
 import type {
   DailySummary,
@@ -48,9 +65,20 @@ interface DashboardShellProps {
   initialAudits: SyncedAuditLog[];
   initialFrom: string;
   initialTo: string;
+  initialHistoryStart: string;
+  initialLoadError?: string;
+  snapshotAt: number;
 }
 
-type TabKey = "overview" | "audits" | "zreadings";
+type TabKey =
+  | "overview"
+  | "branches"
+  | "audits"
+  | "zreadings"
+  | "sales"
+  | "items"
+  | "crew"
+  | "payments";
 type PresetKey = "today" | "yesterday" | "7d" | "30d" | "custom";
 
 function shiftDate(dateStr: string, deltaDays: number): string {
@@ -60,7 +88,7 @@ function shiftDate(dateStr: string, deltaDays: number): string {
 }
 
 function calcTrendPct(current: number, previous: number): number | null {
-  if (previous <= 0) return current > 0 ? 100 : null;
+  if (previous <= 0) return null;
   return ((current - previous) / previous) * 100;
 }
 
@@ -74,17 +102,33 @@ export default function DashboardShell({
   initialAudits,
   initialFrom,
   initialTo,
+  initialHistoryStart,
+  initialLoadError,
+  snapshotAt,
 }: DashboardShellProps) {
   const router = useRouter();
+  const now = useReportingClock(snapshotAt);
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
-  const [activePreset, setActivePreset] = useState<PresetKey>("today");
+  const [activePreset, setActivePreset] = useState<PresetKey>(
+    initialFrom === initialTo ? "today" : "30d",
+  );
   const [selectedStoreId, setSelectedStoreId] = useState<string>("all");
   const [dateFrom, setDateFrom] = useState<string>(initialFrom);
   const [dateTo, setDateTo] = useState<string>(initialTo);
   const [summaries, setSummaries] = useState<DailySummary[]>(initialSummaries);
-  const [heartbeats, setHeartbeats] = useState<StoreHeartbeat[]>(initialHeartbeats);
+  const [heartbeats, setHeartbeats] =
+    useState<StoreHeartbeat[]>(initialHeartbeats);
   const [audits, setAudits] = useState<SyncedAuditLog[]>(initialAudits);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(initialLoadError || "");
+  const [historyStart, setHistoryStart] = useState(initialHistoryStart);
+  const [historyEnd, setHistoryEnd] = useState(initialTo);
+  const [draftFrom, setDraftFrom] = useState(initialFrom);
+  const [draftTo, setDraftTo] = useState(initialTo);
+  const [dateError, setDateError] = useState("");
+  const [inspectedDay, setInspectedDay] = useState<string | null>(null);
+  const [shortTrend, setShortTrend] = useState(false);
+  const [issuesOnly, setIssuesOnly] = useState(false);
 
   const heartbeatByStore = useMemo(() => {
     const map = new Map<string, StoreHeartbeat>();
@@ -100,13 +144,13 @@ export default function DashboardShell({
 
   const storeFilteredSummaries = useMemo(() => {
     return summaries.filter(
-      (s) => selectedStoreId === "all" || s.store_id === selectedStoreId
+      (s) => selectedStoreId === "all" || s.store_id === selectedStoreId,
     );
   }, [summaries, selectedStoreId]);
 
   const filteredSummaries = useMemo(() => {
     return storeFilteredSummaries.filter(
-      (s) => s.business_date >= dateFrom && s.business_date <= dateTo
+      (s) => s.business_date >= dateFrom && s.business_date <= dateTo,
     );
   }, [storeFilteredSummaries, dateFrom, dateTo]);
 
@@ -117,7 +161,7 @@ export default function DashboardShell({
     const prevTo = shiftDate(dateFrom, -1);
     const prevFrom = shiftDate(prevTo, -(spanDays - 1));
     return storeFilteredSummaries.filter(
-      (s) => s.business_date >= prevFrom && s.business_date <= prevTo
+      (s) => s.business_date >= prevFrom && s.business_date <= prevTo,
     );
   }, [storeFilteredSummaries, dateFrom, dateTo]);
 
@@ -148,7 +192,7 @@ export default function DashboardShell({
 
   const filteredAudits = useMemo(() => {
     return audits.filter(
-      (a) => selectedStoreId === "all" || a.store_id === selectedStoreId
+      (a) => selectedStoreId === "all" || a.store_id === selectedStoreId,
     );
   }, [audits, selectedStoreId]);
 
@@ -162,9 +206,14 @@ export default function DashboardShell({
     let discountAmount = 0;
     const payments: Record<string, { count: number; amount: number }> = {};
     const orderTypes: Record<string, { count: number; amount: number }> = {};
-    const topItemsMap = new Map<string, { name: string; qty: number; revenue: number }>();
-    const crewMap = new Map<string, { name: string; orders: number; net_sales: number }>();
-    const dailyMap = new Map<string, { date: string; net: number; gross: number; orders: number }>();
+    const topItemsMap = new Map<
+      string,
+      { name: string; qty: number; revenue: number }
+    >();
+    const crewMap = new Map<
+      string,
+      { name: string; orders: number; net_sales: number }
+    >();
 
     for (const row of filteredSummaries) {
       const rowNet = Number(row.net_sales || 0);
@@ -178,17 +227,6 @@ export default function DashboardShell({
       voidCount += Number(row.void_count || 0);
       voidAmount += Number(row.void_amount || 0);
       discountAmount += Number(row.discount_amount || 0);
-
-      const dEntry = dailyMap.get(row.business_date) || {
-        date: row.business_date,
-        net: 0,
-        gross: 0,
-        orders: 0,
-      };
-      dEntry.net += rowNet;
-      dEntry.gross += rowGross;
-      dEntry.orders += rowOrders;
-      dailyMap.set(row.business_date, dEntry);
 
       for (const [pm, val] of Object.entries(row.payment_breakdown || {})) {
         const cur = payments[pm] || { count: 0, amount: 0 };
@@ -207,7 +245,11 @@ export default function DashboardShell({
       for (const item of row.top_items || []) {
         const key = (item.name || "").trim().toLowerCase();
         if (!key) continue;
-        const cur = topItemsMap.get(key) || { name: item.name, qty: 0, revenue: 0 };
+        const cur = topItemsMap.get(key) || {
+          name: item.name,
+          qty: 0,
+          revenue: 0,
+        };
         cur.qty += Number(item.qty || 0);
         cur.revenue += Number(item.revenue || 0);
         topItemsMap.set(key, cur);
@@ -216,7 +258,11 @@ export default function DashboardShell({
       for (const crew of row.crew_performance || []) {
         const key = (crew.name || "").trim().toLowerCase();
         if (!key) continue;
-        const cur = crewMap.get(key) || { name: crew.name, orders: 0, net_sales: 0 };
+        const cur = crewMap.get(key) || {
+          name: crew.name,
+          orders: 0,
+          net_sales: 0,
+        };
         cur.orders += Number(crew.orders || 0);
         cur.net_sales += Number(crew.net_sales || 0);
         crewMap.set(key, cur);
@@ -243,13 +289,10 @@ export default function DashboardShell({
       .slice(0, 10);
 
     const paymentEntries = Object.entries(payments).sort(
-      (a, b) => b[1].amount - a[1].amount
+      (a, b) => b[1].amount - a[1].amount,
     );
     const orderTypeEntries = Object.entries(orderTypes).sort(
-      (a, b) => b[1].amount - a[1].amount
-    );
-    const timeline = Array.from(dailyMap.values()).sort((a, b) =>
-      a.date.localeCompare(b.date)
+      (a, b) => b[1].amount - a[1].amount,
     );
 
     return {
@@ -269,18 +312,20 @@ export default function DashboardShell({
       orderTypeEntries,
       topItems,
       topCrew,
-      timeline,
     };
   }, [filteredSummaries, previousPeriodSummaries]);
 
-  async function refreshData(fromOverride?: string, toOverride?: string) {
+  async function refreshData(fromVal = dateFrom, toVal = dateTo) {
     setLoading(true);
     try {
-      const fromVal = fromOverride ?? dateFrom;
-      const toVal = toOverride ?? dateTo;
       const today = getManilaDateString(0);
-      const ytdStart = `${today.slice(0, 4)}-01-01`;
-      const queryStart = fromVal < ytdStart ? fromVal : ytdStart;
+      const span =
+        Math.round((Date.parse(toVal) - Date.parse(fromVal)) / 86400000) + 1;
+      const queryStart = [
+        initialHistoryStart,
+        shiftDate(fromVal, -Math.max(span, 6)),
+      ].sort()[0];
+      const queryEnd = toVal > today ? toVal : today;
 
       const supabase = createClient();
       const [sumRes, hbRes, auditRes] = await Promise.all([
@@ -288,7 +333,7 @@ export default function DashboardShell({
           .from("daily_summaries")
           .select("*")
           .gte("business_date", queryStart)
-          .lte("business_date", toVal > today ? toVal : today)
+          .lte("business_date", queryEnd)
           .order("business_date", { ascending: false }),
         supabase.from("store_heartbeats").select("*"),
         supabase
@@ -298,20 +343,47 @@ export default function DashboardShell({
           .limit(100),
       ]);
 
-      if (sumRes.data) setSummaries(sumRes.data as DailySummary[]);
+      if (sumRes.data) {
+        setSummaries(sumRes.data as DailySummary[]);
+        setHistoryStart(queryStart);
+        setHistoryEnd(queryEnd);
+      }
       if (hbRes.data) setHeartbeats(hbRes.data as StoreHeartbeat[]);
       if (auditRes.data) setAudits(auditRes.data as SyncedAuditLog[]);
+      setLoadError(
+        sumRes.error || hbRes.error || auditRes.error
+          ? "Some data could not be refreshed. Try refreshing again."
+          : "",
+      );
+      return !sumRes.error;
+    } catch {
+      setLoadError(
+        "Could not refresh the dashboard. Check your connection and try again.",
+      );
+      return false;
     } finally {
       setLoading(false);
     }
   }
 
-  function applyPreset(preset: PresetKey, daysBack: number, singleDay = false) {
-    const to = singleDay ? getManilaDateString(-daysBack) : getManilaDateString(0);
-    const from = getManilaDateString(-daysBack);
+  async function applyRange(preset: PresetKey, from: string, to: string) {
+    if (!from || !to || from > to) {
+      setDateError("Choose a start date on or before the end date.");
+      return false;
+    }
+    setDateError("");
+    const span = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+    if (shiftDate(from, -Math.max(span, 6)) < historyStart || to > historyEnd) {
+      if (!(await refreshData(from, to))) return false;
+    }
     setActivePreset(preset);
     setDateFrom(from);
     setDateTo(to);
+    setDraftFrom(from);
+    setDraftTo(to);
+    setInspectedDay(null);
+    setShortTrend(false);
+    return true;
   }
 
   function exportCsv() {
@@ -329,7 +401,8 @@ export default function DashboardShell({
     ];
     const lines = [headers.join(",")];
     for (const s of filteredSummaries) {
-      const storeName = storeById.get(s.store_id)?.name || s.store_name || s.store_id;
+      const storeName =
+        storeById.get(s.store_id)?.name || s.store_name || s.store_id;
       lines.push(
         [
           s.business_date,
@@ -342,10 +415,12 @@ export default function DashboardShell({
           s.void_count,
           s.void_amount,
           s.latest_z_counter ?? "",
-        ].join(",")
+        ].join(","),
       );
     }
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([lines.join("\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -361,873 +436,872 @@ export default function DashboardShell({
     router.refresh();
   }
 
-  const onlineCount = stores.filter((s) =>
-    isStoreOnline(heartbeatByStore.get(s.id)?.last_seen_at)
-  ).length;
-
   const navItems = [
-    { key: "overview", label: "POS Dashboard", icon: BarChart3 },
-    { key: "audits", label: "Voids & Audits", icon: ShieldAlert },
-    { key: "zreadings", label: "Z-Readings", icon: FileSpreadsheet },
+    {
+      key: "overview",
+      label: "POS Dashboard",
+      icon: House,
+      title: "POS Dashboard",
+      description: `Sales performance and operations overview${organization?.name ? ` for ${organization.name}` : ""}`,
+    },
+    {
+      key: "branches",
+      label: "Branches",
+      icon: StoreIcon,
+      title: "Branches",
+      description:
+        "Review branch performance and see which stores need attention.",
+    },
+    {
+      key: "audits",
+      label: "Voids & Audits",
+      icon: ShieldAlert,
+      title: "Voids & audits",
+      description: "Review the latest synced activity from your point of sale.",
+    },
+    {
+      key: "zreadings",
+      label: "Z-Readings",
+      icon: FileSpreadsheet,
+      title: "Z-readings",
+      description: "Review daily closing totals and Z-counters by branch.",
+    },
+    {
+      key: "sales",
+      label: "Sales Reports",
+      icon: BarChart3,
+      title: "Sales Reports",
+      description: "Review sales trends and order channels.",
+      group: "reports",
+    },
+    {
+      key: "items",
+      label: "Items",
+      icon: Boxes,
+      title: "Selling Items",
+      description: "Review synced item quantities and revenue.",
+      group: "reports",
+    },
+    {
+      key: "crew",
+      label: "Crew Performance",
+      icon: Users,
+      title: "Crew Performance",
+      description: "Review settled orders and net sales by crew member.",
+      group: "reports",
+    },
+    {
+      key: "payments",
+      label: "Payments",
+      icon: CreditCard,
+      title: "Payments",
+      description: "Review totals by payment method.",
+      group: "reports",
+    },
   ] as const;
+  const page = navItems.find(({ key }) => key === activeTab)!;
+  const scopedStores = stores.filter(
+    (store) => selectedStoreId === "all" || store.id === selectedStoreId,
+  );
+  const salesByStore = new Map<
+    string,
+    { net: number; orders: number; voids: number; z: number | null }
+  >();
+  for (const row of filteredSummaries) {
+    const sales = salesByStore.get(row.store_id) ?? {
+      net: 0,
+      orders: 0,
+      voids: 0,
+      z: null,
+    };
+    sales.net += Number(row.net_sales || 0);
+    sales.orders += Number(row.settled_orders || 0);
+    sales.voids += Number(row.void_count || 0);
+    sales.z ??= row.latest_z_counter;
+    salesByStore.set(row.store_id, sales);
+  }
+  const syncPriority = { bad: 0, warning: 1, good: 2, neutral: 3 };
+  const branches = scopedStores
+    .map((store) => {
+      const heartbeat = heartbeatByStore.get(store.id);
+      return {
+        store,
+        heartbeat,
+        ...getStoreSyncStatus(store.is_active, heartbeat, now),
+      };
+    })
+    .sort((a, b) => syncPriority[a.tone] - syncPriority[b.tone]);
+  const onlineCount = branches.filter(({ online }) => online).length;
+  const exceptions = branches.filter(
+    ({ tone }) => tone === "warning" || tone === "bad",
+  );
+  const needsAttention = exceptions.length;
+  const branchList = issuesOnly ? exceptions : branches;
+  const showDates = activeTab !== "audits";
+  const datePresets = [
+    { key: "today", label: "Today", days: 0 },
+    { key: "yesterday", label: "Yesterday", days: 1 },
+    { key: "7d", label: "7D", days: 6 },
+    { key: "30d", label: "30D", days: 29 },
+  ] as const;
+  const chartBase = dateFrom === dateTo ? shiftDate(dateFrom, -6) : dateFrom;
+  const recentStart = shiftDate(dateTo, -6);
+  const chartStart =
+    shortTrend && recentStart > chartBase ? recentStart : chartBase;
+  const dailyNet = new Map<string, number>();
+  for (const row of storeFilteredSummaries) {
+    if (row.business_date >= chartStart && row.business_date <= dateTo) {
+      dailyNet.set(
+        row.business_date,
+        (dailyNet.get(row.business_date) ?? 0) + Number(row.net_sales || 0),
+      );
+    }
+  }
+  const chartValues = [...dailyNet].sort(([a], [b]) => a.localeCompare(b));
+  const registerSales = new Map<string, { net: number; orders: number }>();
+  if (inspectedDay) {
+    for (const row of storeFilteredSummaries) {
+      if (row.business_date !== inspectedDay) continue;
+      const sales = registerSales.get(row.store_id) ?? { net: 0, orders: 0 };
+      sales.net += Number(row.net_sales || 0);
+      sales.orders += Number(row.settled_orders || 0);
+      registerSales.set(row.store_id, sales);
+    }
+  }
+  const period =
+    dateFrom === dateTo
+      ? formatBusinessDate(dateTo, true)
+      : `${formatBusinessDate(dateFrom, dateFrom.slice(0, 4) !== dateTo.slice(0, 4))} – ${formatBusinessDate(dateTo, true)}`;
 
-  const maxTimelineNet = Math.max(1, ...totals.timeline.map((d) => d.net));
+  function selectBranch(id: string) {
+    setSelectedStoreId(id);
+    setIssuesOnly(false);
+    goToBranches();
+  }
+
+  function goToBranches() {
+    openTab("branches");
+  }
+
+  function openTab(key: TabKey) {
+    setActiveTab(key);
+    requestAnimationFrame(() =>
+      document.getElementById("portal-title")?.focus(),
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-background lg:flex">
-      {/* Dark Command Rail (Desktop) */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-slate-950 text-slate-100 border-r border-slate-800">
-        <div className="px-5 py-5 border-b border-slate-800/80 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-primary text-white flex items-center justify-center shrink-0">
-            <Building2 className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-bold tracking-tight text-white truncate">
-              {organization?.name || "Nexgen POS Cloud"}
-            </div>
-            <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="tabular-nums">
-                {onlineCount}/{stores.length} branches online
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <nav className="flex-1 px-3 py-4 space-y-1" aria-label="Primary navigation">
-          {navItems.map(({ key, label, icon: Icon }) => {
-            const active = activeTab === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setActiveTab(key)}
-                className={`w-full cursor-pointer flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-blue-400 ${
-                  active
-                    ? "bg-primary text-white shadow-sm"
-                    : "text-slate-300 hover:bg-slate-900 hover:text-white"
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-
-          {isSuperAdmin && (
-            <div className="pt-3 mt-3 border-t border-slate-800/80">
-              <Link
-                href="/super-admin"
-                className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-amber-300 hover:bg-slate-900 hover:text-amber-200 transition-colors duration-150"
-              >
-                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Super-Admin Console</span>
-              </Link>
-            </div>
-          )}
-        </nav>
-
-        <div className="p-4 border-t border-slate-800/80 space-y-2.5">
-          <div className="text-[11px] text-slate-400 truncate" title={userEmail}>
-            Signed in as <span className="text-slate-200 font-medium">{userEmail}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="w-full cursor-pointer inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors duration-150 hover:bg-slate-800 hover:text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
-          >
-            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            Sign out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Workspace */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Top Command Bar */}
-        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-border">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 lg:hidden">
-              <div className="w-8 h-8 rounded-lg bg-slate-950 text-white flex items-center justify-center">
-                <Building2 className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <div>
-                <h1 className="text-sm font-bold text-foreground">
-                  {organization?.name || "Nexgen POS Cloud"}
-                </h1>
-                <p className="text-[11px] text-muted-foreground tabular-nums">
-                  {onlineCount}/{stores.length} Online
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
+    <PortalFrame
+      workspace={organization?.name || "Owner workspace"}
+      email={userEmail}
+      title={page.title}
+      description={page.description}
+      items={navItems}
+      active={activeTab}
+      onNavigate={(key) => openTab(key as TabKey)}
+      onSignOut={() => void handleSignOut()}
+      switchTo={
+        isSuperAdmin
+          ? { href: "/super-admin", label: "Admin console" }
+          : undefined
+      }
+      sidebar
+      actions={
+        <>
+          <div className="filter-bar">
+            <label className="branch-picker">
+              <span>Branch</span>
               <select
-                aria-label="Filter by branch"
                 value={selectedStoreId}
-                onChange={(e) => setSelectedStoreId(e.target.value)}
-                className="cursor-pointer rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                onChange={(event) => setSelectedStoreId(event.target.value)}
               >
                 <option value="all">All Branches ({stores.length})</option>
-                {stores.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
+                {stores.map((store) => (
+                  <option key={store.id} value={store.id}>
+                    {store.name}
                   </option>
                 ))}
               </select>
-
-              <div className="flex items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5">
-                {(
-                  [
-                    { key: "today", label: "Today", days: 0, single: true },
-                    { key: "yesterday", label: "Yesterday", days: 1, single: true },
-                    { key: "7d", label: "7D", days: 6, single: false },
-                    { key: "30d", label: "30D", days: 29, single: false },
-                  ] as const
-                ).map((p) => (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => applyPreset(p.key, p.days, p.single)}
-                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
-                      activePreset === p.key
-                        ? "bg-foreground text-white shadow-sm"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1.5 text-xs">
-                <Calendar className="w-3.5 h-3.5 text-muted-foreground" aria-hidden="true" />
-                <input
-                  type="date"
-                  aria-label="Start date"
-                  value={dateFrom}
-                  onChange={(e) => {
-                    setActivePreset("custom");
-                    setDateFrom(e.target.value);
-                    void refreshData(e.target.value, dateTo);
-                  }}
-                  className="rounded-lg border border-border bg-white px-2 py-1 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-                <span className="text-muted-foreground">–</span>
-                <input
-                  type="date"
-                  aria-label="End date"
-                  value={dateTo}
-                  onChange={(e) => {
-                    setActivePreset("custom");
-                    setDateTo(e.target.value);
-                    void refreshData(dateFrom, e.target.value);
-                  }}
-                  className="rounded-lg border border-border bg-white px-2 py-1 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void refreshData()}
-                disabled={loading}
-                className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-foreground transition-colors duration-150 hover:bg-muted focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-                  aria-hidden="true"
-                />
-                Refresh
-              </button>
-              <button
-                type="button"
-                onClick={exportCsv}
-                className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Export CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="lg:hidden cursor-pointer inline-flex items-center gap-1 rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-destructive"
-                aria-label="Sign out"
-              >
-                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div className="lg:hidden border-t border-border px-4 flex items-center gap-4 overflow-x-auto">
-            {navItems.map(({ key, label, icon: Icon }) => {
-              const selected = activeTab === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-current={selected ? "page" : undefined}
-                  onClick={() => setActiveTab(key)}
-                  className={`relative shrink-0 cursor-pointer inline-flex items-center gap-1.5 py-2.5 text-xs font-semibold transition-colors ${
-                    selected ? "text-primary" : "text-muted-foreground hover:text-foreground"
-                  }`}
+            </label>
+            {showDates && (
+              <>
+                <div
+                  className="date-presets"
+                  role="group"
+                  aria-label="Sales date range"
                 >
-                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{label}</span>
-                  {selected && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-0.5 bg-primary"
-                    />
-                  )}
-                </button>
-              );
-            })}
-            {isSuperAdmin && (
-              <Link
-                href="/super-admin"
-                className="shrink-0 inline-flex items-center gap-1 py-2.5 text-xs font-semibold text-accent"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                Super-Admin
-              </Link>
+                  {datePresets.map(({ key, label, days }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={loading}
+                      aria-pressed={activePreset === key}
+                      onClick={() =>
+                        void applyRange(
+                          key,
+                          getManilaDateString(-days),
+                          getManilaDateString(key === "yesterday" ? -1 : 0),
+                        )
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <details className="date-disclosure">
+                  <summary>
+                    <CalendarDays size={17} aria-hidden="true" />
+                    {formatBusinessDate(dateFrom, true)}
+                    {dateFrom !== dateTo &&
+                      ` – ${formatBusinessDate(dateTo, true)}`}
+                  </summary>
+                  <form
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      const details = event.currentTarget.closest("details");
+                      if (
+                        details &&
+                        (await applyRange("custom", draftFrom, draftTo))
+                      ) {
+                        details.open = false;
+                        details.querySelector("summary")?.focus();
+                      }
+                    }}
+                  >
+                    <label className="field">
+                      Start date
+                      <input
+                        type="date"
+                        required
+                        value={draftFrom}
+                        onChange={(event) => setDraftFrom(event.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      End date
+                      <input
+                        type="date"
+                        required
+                        min={draftFrom || undefined}
+                        value={draftTo}
+                        onChange={(event) => setDraftTo(event.target.value)}
+                      />
+                    </label>
+                    {dateError && (
+                      <p role="alert" className="form-error">
+                        {dateError}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      className="button primary"
+                      disabled={loading}
+                    >
+                      Apply dates
+                    </button>
+                  </form>
+                </details>
+              </>
             )}
           </div>
-        </header>
+          <button
+            type="button"
+            className="button"
+            disabled={loading}
+            onClick={() => void refreshData()}
+          >
+            <RefreshCw
+              size={16}
+              className={loading ? "spinning" : ""}
+              aria-hidden="true"
+            />
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+          {showDates && (
+            <button
+              type="button"
+              className="button primary"
+              disabled={loading || filteredSummaries.length === 0}
+              onClick={exportCsv}
+            >
+              <Download size={16} aria-hidden="true" />
+              Export CSV
+            </button>
+          )}
+        </>
+      }
+    >
+      {loadError && (
+        <div role="alert" className="notice error">
+          <AlertCircle size={18} aria-hidden="true" />
+          {loadError}
+        </div>
+      )}
 
-        {/* Main Content */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-          {activeTab === "overview" && (
-            <>
-              {/* 4 POS Dashboard KPI Cards with Trend % */}
-              <section
-                aria-label="Key Performance Indicators"
-                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"
-              >
-                <KpiCard
-                  label="Gross Sales"
-                  value={formatPHP(totals.grossSales)}
-                  sub={`VAT: ${formatPHP(totals.vatAmount)}`}
-                  trendPct={totals.grossTrend}
-                  barColor="bg-blue-600"
-                />
-                <KpiCard
-                  label="Net Sales"
-                  value={formatPHP(totals.netSales)}
-                  sub={`Avg ticket: ${formatPHP(totals.avgTicket)}`}
-                  trendPct={totals.netTrend}
-                  barColor="bg-emerald-600"
-                />
-                <KpiCard
-                  label="Total Orders"
-                  value={totals.settledOrders.toLocaleString()}
-                  sub={`${onlineCount}/${stores.length} branches online`}
-                  trendPct={totals.ordersTrend}
-                  barColor="bg-indigo-600"
-                />
-                <KpiCard
-                  label="Discounts & Voids"
-                  value={formatPHP(totals.discountAmount)}
-                  sub={`Voids: ${totals.voidCount} (${formatPHP(totals.voidAmount)})`}
-                  trendPct={totals.discountTrend}
-                  barColor="bg-amber-600"
-                />
-              </section>
+      {(activeTab === "overview" || activeTab === "sales") && (
+        <>
+          <section className="owner-metrics" aria-label="Sales totals">
+            <Metric
+              label="Gross Sales"
+              icon={BarChart3}
+              value={formatPHP(totals.grossSales)}
+              detail={`VAT: ${formatPHP(totals.vatAmount)}`}
+              trend={totals.grossTrend}
+              featured
+            />
+            <Metric
+              label="Net Sales"
+              icon={Layers3}
+              value={formatPHP(totals.netSales)}
+              detail={`Avg ticket: ${formatPHP(totals.avgTicket)}`}
+              trend={totals.netTrend}
+            />
+            <Metric
+              label="Total Orders"
+              icon={ShoppingBag}
+              value={totals.settledOrders.toLocaleString("en-PH")}
+              detail={`${onlineCount}/${branches.length} branches online`}
+              trend={totals.ordersTrend}
+            />
+            <Metric
+              label="Discounts & Voids"
+              icon={Tag}
+              value={formatPHP(totals.discountAmount)}
+              detail={`Voids: ${totals.voidCount} (${formatPHP(totals.voidAmount)})`}
+              trend={totals.discountTrend}
+            />
+          </section>
 
-              {/* MTD & YTD Summary Strip */}
-              <section
-                aria-label="Month-to-Date and Year-to-Date Totals"
-                className="grid grid-cols-1 md:grid-cols-2 gap-3.5"
-              >
-                <div className="bg-white border border-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <section className="owner-periods" aria-label="Calendar totals">
+            {[
+              { label: "Month-to-Date (MTD)", data: mtdYtd.mtd },
+              { label: "Year-to-Date (YTD)", data: mtdYtd.ytd },
+            ].map(({ label, data }) => (
+              <div className="owner-period" key={label}>
+                <h2>
+                  <CalendarDays size={21} aria-hidden="true" />
+                  {label}
+                </h2>
+                <div className="owner-period-body">
                   <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Month-to-Date (MTD)
-                    </div>
-                    <div className="mt-1 text-xl font-bold font-mono tabular-nums text-foreground">
-                      {formatPHP(mtdYtd.mtd.net)}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground font-mono">
-                      Gross: {formatPHP(mtdYtd.mtd.gross)}
-                    </div>
+                    <strong>{formatPHP(data.net)}</strong>
+                    <p>Gross: {formatPHP(data.gross)}</p>
                   </div>
-                  <div className="flex items-center gap-5 text-right font-mono tabular-nums">
+                  <dl>
                     <div>
-                      <div className="text-[11px] text-muted-foreground">Orders</div>
-                      <div className="text-sm font-bold text-foreground">
-                        {mtdYtd.mtd.orders.toLocaleString()}
-                      </div>
+                      <dt>Orders</dt>
+                      <dd>{data.orders.toLocaleString("en-PH")}</dd>
                     </div>
                     <div>
-                      <div className="text-[11px] text-muted-foreground">Discounts</div>
-                      <div className="text-sm font-bold text-foreground">
-                        {formatPHP(mtdYtd.mtd.discounts)}
-                      </div>
+                      <dt>Discounts</dt>
+                      <dd>{formatPHP(data.discounts)}</dd>
                     </div>
-                  </div>
+                  </dl>
                 </div>
+              </div>
+            ))}
+          </section>
 
-                <div className="bg-white border border-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Year-to-Date (YTD)
-                    </div>
-                    <div className="mt-1 text-xl font-bold font-mono tabular-nums text-foreground">
-                      {formatPHP(mtdYtd.ytd.net)}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground font-mono">
-                      Gross: {formatPHP(mtdYtd.ytd.gross)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-5 text-right font-mono tabular-nums">
-                    <div>
-                      <div className="text-[11px] text-muted-foreground">Orders</div>
-                      <div className="text-sm font-bold text-foreground">
-                        {mtdYtd.ytd.orders.toLocaleString()}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-muted-foreground">Discounts</div>
-                      <div className="text-sm font-bold text-foreground">
-                        {formatPHP(mtdYtd.ytd.discounts)}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </section>
+          <div className="owner-chart-row">
+            <Panel
+              title="Daily Net Sales Trend"
+              icon={TrendingUp}
+              className="owner-trend"
+              action={
+                <select
+                  aria-label="Sales trend range"
+                  disabled={chartBase >= recentStart}
+                  value={shortTrend ? "recent" : "range"}
+                  onChange={(event) => {
+                    setShortTrend(event.target.value === "recent");
+                    setInspectedDay(null);
+                  }}
+                >
+                  <option value="range">
+                    {dateFrom === dateTo || chartBase === recentStart
+                      ? "Last 7 days"
+                      : activePreset === "30d"
+                        ? "Last 30 days"
+                        : "Selected range"}
+                  </option>
+                  <option value="recent">Last 7 days of range</option>
+                </select>
+              }
+            >
+              <SalesChart
+                values={chartValues}
+                from={chartStart}
+                to={dateTo}
+                inspectedDay={inspectedDay}
+                onInspect={(date) =>
+                  setInspectedDay(date === inspectedDay ? null : date)
+                }
+              />
+              {inspectedDay && (
+                <a
+                  href="#branch-register-title"
+                  className="chart-register-link"
+                >
+                  View {formatBusinessDate(inspectedDay)} branch sales{" "}
+                  <ArrowRight size={14} aria-hidden="true" />
+                </a>
+              )}
+            </Panel>
+            <Breakdown
+              title="Order Channels"
+              icon={Layers3}
+              entries={totals.orderTypeEntries}
+            />
+          </div>
+        </>
+      )}
 
-              {/* Sales Trend Chart + Channel Mix */}
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-8 bg-white border border-border rounded-xl p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4 text-primary" aria-hidden="true" />
-                      Daily Net Sales Trend
-                    </h2>
-                    <span className="text-[11px] font-mono text-muted-foreground">
-                      {totals.timeline.length} day(s)
-                    </span>
-                  </div>
-                  {totals.timeline.length === 0 ? (
-                    <div className="h-44 flex items-center justify-center text-xs text-muted-foreground">
-                      No daily sales data in this date range.
-                    </div>
-                  ) : (
-                    <div className="h-48 flex items-end gap-1.5 pt-4 pb-1 overflow-x-auto">
-                      {totals.timeline.map((pt) => {
-                        const heightPct = Math.max(6, Math.round((pt.net / maxTimelineNet) * 100));
-                        return (
-                          <div
-                            key={pt.date}
-                            className="flex-1 min-w-[28px] flex flex-col items-center gap-1.5 group"
-                            title={`${pt.date}: ${formatPHP(pt.net)} (${pt.orders} orders)`}
-                          >
-                            <div className="text-[10px] font-mono tabular-nums text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity truncate max-w-full">
-                              {formatPHP(pt.net)}
-                            </div>
-                            <div className="w-full flex-1 flex items-end">
-                              <div
-                                className="w-full rounded-t-md bg-primary/85 group-hover:bg-primary transition-colors duration-150"
-                                style={{ height: `${heightPct}%` }}
-                              />
-                            </div>
-                            <span className="text-[10px] font-mono text-muted-foreground">
-                              {pt.date.slice(5)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+      {activeTab === "overview" && (
+        <div className="owner-insights">
+          <Breakdown
+            title="Payment Breakdown"
+            icon={CreditCard}
+            entries={totals.paymentEntries}
+          />
+          <Rankings
+            title="Top Selling Items"
+            icon={Star}
+            nameLabel="Item"
+            countLabel="Qty"
+            amountLabel="Revenue"
+            entries={totals.topItems
+              .slice(0, 5)
+              .map((item) => [item.name, item.qty, item.revenue])}
+            onViewAll={() => openTab("items")}
+          />
+          <Rankings
+            title="Top Performing Crew"
+            icon={Users}
+            nameLabel="Crew"
+            countLabel="Orders"
+            amountLabel="Net Sales"
+            entries={totals.topCrew
+              .slice(0, 5)
+              .map((crew) => [crew.name, crew.orders, crew.net_sales])}
+            onViewAll={() => openTab("crew")}
+          />
+        </div>
+      )}
 
-                {/* Order Types Mix */}
-                <div className="lg:col-span-4 bg-white border border-border rounded-xl p-4">
-                  <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-primary" aria-hidden="true" />
-                    Order Channels
-                  </h2>
-                  {totals.orderTypeEntries.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-8 text-center">
-                      No channel breakdown yet.
-                    </p>
-                  ) : (
-                    <div className="space-y-3">
-                      {totals.orderTypeEntries.map(([otype, data]) => {
-                        const pct =
-                          totals.netSales > 0
-                            ? Math.min(100, (data.amount / totals.netSales) * 100)
-                            : 0;
-                        return (
-                          <div key={otype}>
-                            <div className="flex items-center justify-between text-xs mb-1">
-                              <span className="font-semibold capitalize text-foreground">
-                                {otype.replace(/_/g, " ")}{" "}
-                                <span className="text-muted-foreground font-normal">
-                                  ({data.count})
-                                </span>
-                              </span>
-                              <span className="font-mono font-semibold tabular-nums text-foreground">
-                                {formatPHP(data.amount)}
-                              </span>
-                            </div>
-                            <div className="h-2 rounded-full bg-muted overflow-hidden">
-                              <div
-                                className="h-full bg-emerald-600 rounded-full"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </section>
+      {activeTab === "items" && (
+        <Rankings
+          title="Top 10 Selling Items"
+          icon={Star}
+          nameLabel="Item"
+          countLabel="Qty"
+          amountLabel="Revenue"
+          entries={totals.topItems.map((item) => [
+            item.name,
+            item.qty,
+            item.revenue,
+          ])}
+        />
+      )}
+      {activeTab === "crew" && (
+        <Rankings
+          title="Top Performing Crew"
+          icon={Users}
+          nameLabel="Crew"
+          countLabel="Orders"
+          amountLabel="Net Sales"
+          entries={totals.topCrew.map((crew) => [
+            crew.name,
+            crew.orders,
+            crew.net_sales,
+          ])}
+        />
+      )}
+      {activeTab === "payments" && (
+        <Breakdown
+          title="Payment Breakdown"
+          icon={CreditCard}
+          entries={totals.paymentEntries}
+        />
+      )}
 
-              {/* Branch Cards */}
-              <section aria-label="Branch Live Status">
-                <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    <StoreIcon className="w-4 h-4 text-primary" aria-hidden="true" />
-                    Branch Performance
-                  </h2>
-                  <span className="text-xs text-muted-foreground font-mono">
-                    {dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`}
-                  </span>
-                </div>
+      {(activeTab === "overview" || activeTab === "sales") && (
+        <div className="owner-branch-row">
+          <BranchRegister
+            rows={branches.map(({ store, tone, label }) => {
+              const sales = (inspectedDay ? registerSales : salesByStore).get(
+                store.id,
+              );
+              return {
+                store,
+                tone,
+                label,
+                net: sales?.net ?? null,
+                orders: sales?.orders ?? null,
+              };
+            })}
+            inspectedDay={inspectedDay}
+            period={period}
+            onOpenBranch={selectBranch}
+            onClearDay={() => {
+              document
+                .querySelector<HTMLButtonElement>(
+                  ".chart-column[aria-pressed='true']",
+                )
+                ?.focus();
+              setInspectedDay(null);
+            }}
+          />
 
-                {stores.length === 0 ? (
-                  <div className="bg-white border border-border rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-muted text-muted-foreground flex items-center justify-center shrink-0">
-                        <StoreIcon className="w-5 h-5" aria-hidden="true" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-foreground">
-                          No branches linked to this account yet
-                        </p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {isSuperAdmin
-                            ? "Use the Super-Admin Console to create an organization, add branches, and generate Store API Keys."
-                            : "Ask your Nexgen POS administrator to assign your store branches."}
-                        </p>
-                      </div>
-                    </div>
-                    {isSuperAdmin && (
-                      <Link
-                        href="/super-admin"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+          <section className="sync-desk" aria-labelledby="sync-desk-title">
+            <header className="sync-desk-heading">
+              <div>
+                <h2 id="sync-desk-title">Sync exceptions</h2>
+                <p>
+                  {onlineCount} of {scopedStores.length} branches online
+                </p>
+              </div>
+              <strong
+                className="exception-count"
+                data-attention={needsAttention > 0}
+              >
+                {needsAttention}
+                <span className="sr-only"> branches need attention</span>
+              </strong>
+            </header>
+            {exceptions.length > 0 ? (
+              <ul className="sync-list">
+                {exceptions
+                  .slice(0, 4)
+                  .map(({ store, heartbeat, pending, label, tone }) => (
+                    <li key={store.id}>
+                      <button
+                        type="button"
+                        onClick={() => selectBranch(store.id)}
                       >
-                        <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                        Open Super-Admin
-                      </Link>
-                    )}
-                  </div>
+                        <span className="sync-row">
+                          <strong>{store.name}</strong>
+                          <Status tone={tone}>{label}</Status>
+                        </span>
+                        <small>
+                          {label === "Sync pending"
+                            ? `${pending.toLocaleString("en-PH")} queued`
+                            : label === "Never synced"
+                              ? store.store_code
+                              : formatRelativeTime(
+                                  heartbeat?.last_seen_at,
+                                  now,
+                                )}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <EmptyState
+                icon={branches.length ? Wifi : StoreIcon}
+                title={
+                  branches.length
+                    ? "No sync exceptions"
+                    : "No branches connected"
+                }
+              >
+                {branches.length ? (
+                  "No active branches currently need attention."
+                ) : isSuperAdmin ? (
+                  <Link className="text-button" href="/super-admin">
+                    Open admin console{" "}
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-                    {stores
-                      .filter((s) => selectedStoreId === "all" || s.id === selectedStoreId)
-                      .map((store) => {
-                        const hb = heartbeatByStore.get(store.id);
-                        const online = isStoreOnline(hb?.last_seen_at);
-                        const storeSums = filteredSummaries.filter(
-                          (x) => x.store_id === store.id
-                        );
-                        const storeNet = storeSums.reduce(
-                          (acc, r) => acc + Number(r.net_sales || 0),
-                          0
-                        );
-                        const storeOrders = storeSums.reduce(
-                          (acc, r) => acc + Number(r.settled_orders || 0),
-                          0
-                        );
-                        const storeVoids = storeSums.reduce(
-                          (acc, r) => acc + Number(r.void_count || 0),
-                          0
-                        );
-                        const latestZ = storeSums.find(
-                          (r) => r.latest_z_counter != null
-                        )?.latest_z_counter;
-
-                        return (
-                          <article
-                            key={store.id}
-                            className="branch-card bg-white border border-border rounded-xl p-4 transition-shadow duration-200 hover:shadow-md"
-                          >
-                            <header className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <h3 className="text-sm font-bold text-foreground truncate">
-                                  {store.name}
-                                </h3>
-                                <p className="text-[11px] font-mono text-muted-foreground">
-                                  {store.store_code}
-                                </p>
-                              </div>
-                              <span
-                                className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                  online
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                    : "bg-slate-100 text-slate-600 border border-slate-200"
-                                }`}
-                              >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${
-                                    online ? "bg-emerald-500" : "bg-slate-400"
-                                  }`}
-                                />
-                                {online ? "Online" : "Offline"}
-                              </span>
-                            </header>
-
-                            <div className="mt-3">
-                              <div className="text-[11px] text-muted-foreground">
-                                Net Sales
-                              </div>
-                              <div className="text-xl font-bold font-mono tabular-nums text-foreground">
-                                {formatPHP(storeNet)}
-                              </div>
-                            </div>
-
-                            <footer className="mt-3 pt-2.5 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground">
-                              <div className="flex items-center gap-3 font-mono tabular-nums">
-                                <span>
-                                  <strong className="text-foreground">{storeOrders}</strong>{" "}
-                                  orders
-                                </span>
-                                <span
-                                  className={
-                                    storeVoids > 0 ? "text-destructive font-semibold" : ""
-                                  }
-                                >
-                                  <strong>{storeVoids}</strong> voids
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2 font-mono">
-                                <span>{latestZ != null ? `Z#${latestZ}` : "No Z"}</span>
-                                <span>·</span>
-                                <span>{formatRelativeTime(hb?.last_seen_at)}</span>
-                              </div>
-                            </footer>
-                          </article>
-                        );
-                      })}
-                  </div>
+                  "Branches appear here after your administrator adds them."
                 )}
-              </section>
-
-              {/* Payment Breakdown, Top Items & Top Performing Crew */}
-              <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div className="bg-white border border-border rounded-xl p-4">
-                  <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-                    <Receipt className="w-4 h-4 text-primary" aria-hidden="true" />
-                    Payment Breakdown
-                  </h2>
-                  {totals.paymentEntries.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-6 text-center">
-                      No settled transactions in this date range.
-                    </p>
-                  ) : (
-                    <div className="space-y-3">
-                      {totals.paymentEntries.map(([method, data]) => {
-                        const pct =
-                          totals.netSales > 0
-                            ? Math.min(100, (data.amount / totals.netSales) * 100)
-                            : 0;
-                        return (
-                          <div key={method}>
-                            <div className="flex items-center justify-between text-xs mb-1">
-                              <span className="font-semibold uppercase text-foreground">
-                                {method}{" "}
-                                <span className="text-muted-foreground font-normal">
-                                  ({data.count})
-                                </span>
-                              </span>
-                              <span className="font-mono font-semibold tabular-nums text-foreground">
-                                {formatPHP(data.amount)} ({pct.toFixed(1)}%)
-                              </span>
-                            </div>
-                            <div className="h-2 rounded-full bg-muted overflow-hidden">
-                              <div
-                                className="h-full bg-primary rounded-full"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                <div className="bg-white border border-border rounded-xl p-4">
-                  <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-primary" aria-hidden="true" />
-                    Top 10 Selling Items
-                  </h2>
-                  {totals.topItems.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-6 text-center">
-                      No item sales recorded in this date range.
-                    </p>
-                  ) : (
-                    <div
-                      tabIndex={0}
-                      role="region"
-                      aria-label="Top 10 selling items"
-                      className="table-wrapper"
-                    >
-                      <table className="text-xs">
-                        <thead>
-                          <tr className="border-b border-border text-left text-muted-foreground">
-                            <th className="py-2 font-semibold">Item</th>
-                            <th className="py-2 font-semibold text-right">Qty</th>
-                            <th className="py-2 font-semibold text-right">Revenue</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {totals.topItems.map((item) => (
-                            <tr
-                              key={item.name}
-                              className="border-b border-slate-100 last:border-0 hover:bg-muted/50"
-                            >
-                              <td className="py-2 font-medium text-foreground">
-                                {item.name}
-                              </td>
-                              <td className="py-2 text-right font-mono tabular-nums">
-                                {item.qty}
-                              </td>
-                              <td className="py-2 text-right font-mono font-semibold tabular-nums">
-                                {formatPHP(item.revenue)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-                <div className="bg-white border border-border rounded-xl p-4">
-                  <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-                    <Users className="w-4 h-4 text-primary" aria-hidden="true" />
-                    Top Performing Crew
-                  </h2>
-                  {totals.topCrew.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-6 text-center">
-                      No crew sales synced in this date range.
-                    </p>
-                  ) : (
-                    <div
-                      tabIndex={0}
-                      role="region"
-                      aria-label="Top performing crew"
-                      className="table-wrapper"
-                    >
-                      <table className="text-xs">
-                        <thead>
-                          <tr className="border-b border-border text-left text-muted-foreground">
-                            <th className="py-2 font-semibold">Crew</th>
-                            <th className="py-2 font-semibold text-right">Orders</th>
-                            <th className="py-2 font-semibold text-right">Net Sales</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {totals.topCrew.map((member) => (
-                            <tr
-                              key={member.name}
-                              className="border-b border-slate-100 last:border-0 hover:bg-muted/50"
-                            >
-                              <td className="py-2 font-medium text-foreground">
-                                {member.name}
-                              </td>
-                              <td className="py-2 text-right font-mono tabular-nums">
-                                {member.orders}
-                              </td>
-                              <td className="py-2 text-right font-mono font-semibold tabular-nums">
-                                {formatPHP(member.net_sales)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </>
-          )}
-
-          {activeTab === "audits" && (
-            <section className="bg-white border border-border rounded-xl p-4">
-              <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-accent" aria-hidden="true" />
-                Recent Voids, Refunds &amp; Audit Events
-              </h2>
-              {filteredAudits.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-8 text-center">
-                  No synced audit events yet.
-                </p>
-              ) : (
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Voids and audit events"
-                  className="table-wrapper"
+              </EmptyState>
+            )}
+            {branches.length > 0 && (
+              <div className="sync-footer">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setIssuesOnly(needsAttention > 0);
+                    goToBranches();
+                  }}
                 >
-                  <table className="text-xs">
-                    <thead>
-                      <tr className="border-b border-border text-left text-muted-foreground">
-                        <th className="py-2 pr-3 font-semibold">Time</th>
-                        <th className="py-2 pr-3 font-semibold">Branch</th>
-                        <th className="py-2 pr-3 font-semibold">Event</th>
-                        <th className="py-2 pr-3 font-semibold">Order #</th>
-                        <th className="py-2 pr-3 font-semibold">Actor</th>
-                        <th className="py-2 pr-3 font-semibold">Reason</th>
-                        <th className="py-2 font-semibold text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredAudits.map((log) => (
-                        <tr
-                          key={log.id}
-                          className="border-b border-slate-100 last:border-0 hover:bg-muted/50"
-                        >
-                          <td className="py-2 pr-3 font-mono whitespace-nowrap">
-                            {new Date(log.occurred_at).toLocaleString()}
-                          </td>
-                          <td className="py-2 pr-3 font-medium">
-                            {storeById.get(log.store_id)?.name || log.store_id}
-                          </td>
-                          <td className="py-2 pr-3 uppercase font-semibold text-destructive">
-                            {log.event_type}
-                          </td>
-                          <td className="py-2 pr-3 font-mono">{log.order_no || "-"}</td>
-                          <td className="py-2 pr-3">{log.actor_name || "-"}</td>
-                          <td className="py-2 pr-3 text-muted-foreground">
-                            {log.reason || "-"}
-                          </td>
-                          <td className="py-2 text-right font-mono font-semibold tabular-nums">
-                            {formatPHP(log.amount)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          )}
+                  {needsAttention > 0
+                    ? "View sync issues"
+                    : "View branch status"}{" "}
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
 
-          {activeTab === "zreadings" && (
-            <section className="bg-white border border-border rounded-xl p-4">
-              <h2 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-primary" aria-hidden="true" />
-                Z-Reading &amp; Daily Closing History
-              </h2>
-              {filteredSummaries.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-8 text-center">
-                  No daily summaries found for the selected range.
-                </p>
-              ) : (
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Z-Reading history"
-                  className="table-wrapper"
-                >
-                  <table className="text-xs">
-                    <thead>
-                      <tr className="border-b border-border text-left text-muted-foreground">
-                        <th className="py-2 pr-3 font-semibold">Business Date</th>
-                        <th className="py-2 pr-3 font-semibold">Branch</th>
-                        <th className="py-2 pr-3 font-semibold text-right">Z-Counter</th>
-                        <th className="py-2 pr-3 font-semibold text-right">NGRT</th>
-                        <th className="py-2 pr-3 font-semibold text-right">Net Sales</th>
-                        <th className="py-2 pr-3 font-semibold text-right">VAT</th>
-                        <th className="py-2 font-semibold text-right">Last Z-Read</th>
+      {activeTab === "branches" && (
+        <Panel
+          title="Branch performance"
+          description={`${onlineCount} of ${scopedStores.length} online${needsAttention ? ` · ${needsAttention} need attention` : ""}`}
+        >
+          <div
+            className="branch-view-switch"
+            role="group"
+            aria-label="Filter branch sync status"
+          >
+            <button
+              type="button"
+              aria-pressed={!issuesOnly}
+              onClick={() => setIssuesOnly(false)}
+            >
+              All branches
+            </button>
+            <button
+              type="button"
+              aria-pressed={issuesOnly}
+              onClick={() => setIssuesOnly(true)}
+            >
+              Needs attention ({needsAttention})
+            </button>
+          </div>
+          {branchList.length ? (
+            <Table name="Branch performance and sync health">
+              <thead>
+                <tr>
+                  <th scope="col">Branch</th>
+                  <th scope="col">Sync status</th>
+                  <th scope="col">Last seen</th>
+                  <th scope="col" className="numeric">
+                    Queued
+                  </th>
+                  <th scope="col" className="numeric">
+                    Net sales
+                  </th>
+                  <th scope="col" className="numeric">
+                    Orders
+                  </th>
+                  <th scope="col" className="numeric">
+                    Voids
+                  </th>
+                  <th scope="col" className="numeric">
+                    Z-counter
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {branchList.map(
+                  ({ store, heartbeat, pending, label, tone }) => {
+                    const sales = salesByStore.get(store.id);
+                    return (
+                      <tr key={store.id}>
+                        <th scope="row">
+                          {store.name}
+                          <small>{store.store_code}</small>
+                        </th>
+                        <td>
+                          <Status tone={tone}>{label}</Status>
+                        </td>
+                        <td>
+                          {formatRelativeTime(heartbeat?.last_seen_at, now)}
+                        </td>
+                        <td className="numeric">
+                          {heartbeat ? pending.toLocaleString("en-PH") : "–"}
+                        </td>
+                        <td className="numeric">
+                          {formatPHP(sales?.net ?? 0)}
+                        </td>
+                        <td className="numeric">{sales?.orders ?? 0}</td>
+                        <td className="numeric">{sales?.voids ?? 0}</td>
+                        <td className="numeric">{sales?.z ?? "–"}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {filteredSummaries.map((row) => (
-                        <tr
-                          key={row.id}
-                          className="border-b border-slate-100 last:border-0 hover:bg-muted/50"
-                        >
-                          <td className="py-2 pr-3 font-mono">{row.business_date}</td>
-                          <td className="py-2 pr-3 font-medium">
-                            {storeById.get(row.store_id)?.name || row.store_name}
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums">
-                            {row.latest_z_counter ?? "-"}
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums">
-                            {row.latest_ngrt != null ? formatPHP(row.latest_ngrt) : "-"}
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono font-semibold tabular-nums">
-                            {formatPHP(row.net_sales)}
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono tabular-nums">
-                            {formatPHP(row.vat_amount)}
-                          </td>
-                          <td className="py-2 text-right text-muted-foreground">
-                            {row.latest_z_timestamp || "-"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
+                    );
+                  },
+                )}
+              </tbody>
+            </Table>
+          ) : (
+            <EmptyState
+              icon={issuesOnly ? Wifi : StoreIcon}
+              title={
+                issuesOnly
+                  ? "No branches need attention"
+                  : "No branches connected"
+              }
+            >
+              {issuesOnly
+                ? "Choose All branches to see the rest of your stores."
+                : "Branches appear after they are added to your organization."}
+            </EmptyState>
           )}
-        </main>
-      </div>
-    </div>
+        </Panel>
+      )}
+
+      {activeTab === "audits" && (
+        <Panel
+          title="Recent audit events"
+          description={
+            filteredAudits.length
+              ? `${filteredAudits.length} events for the selected branch scope`
+              : undefined
+          }
+        >
+          {filteredAudits.length ? (
+            <Table name="Recent audit events">
+              <thead>
+                <tr>
+                  <th scope="col">Date and time</th>
+                  <th scope="col">Branch</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Order</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col" className="numeric">
+                    Amount
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredAudits.map((log) => (
+                  <tr key={log.id}>
+                    <td className="nowrap">
+                      <time dateTime={log.occurred_at}>
+                        {formatManilaTime(log.occurred_at)}
+                      </time>
+                    </td>
+                    <td>{storeById.get(log.store_id)?.name || log.store_id}</td>
+                    <th scope="row" className="event-name">
+                      {log.event_type.replace(/[_-]/g, " ")}
+                    </th>
+                    <td>{log.order_no || "–"}</td>
+                    <td>{log.actor_name || "–"}</td>
+                    <td>{log.reason || "–"}</td>
+                    <td className="numeric">{formatPHP(log.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ) : (
+            <EmptyState icon={ShieldAlert} title="No audit events">
+              Events appear here after the selected branches sync.
+            </EmptyState>
+          )}
+        </Panel>
+      )}
+
+      {activeTab === "zreadings" && (
+        <Panel
+          title="Daily closing history"
+          description={
+            filteredSummaries.length
+              ? `${filteredSummaries.length} daily summaries`
+              : undefined
+          }
+        >
+          {filteredSummaries.length ? (
+            <Table name="Daily closing history">
+              <thead>
+                <tr>
+                  <th scope="col">Business date</th>
+                  <th scope="col">Branch</th>
+                  <th scope="col" className="numeric">
+                    Z-counter
+                  </th>
+                  <th scope="col" className="numeric">
+                    NGRT
+                  </th>
+                  <th scope="col" className="numeric">
+                    Net sales
+                  </th>
+                  <th scope="col" className="numeric">
+                    VAT
+                  </th>
+                  <th scope="col">Last Z-read</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSummaries.map((row) => (
+                  <tr key={row.id}>
+                    <th scope="row" className="nowrap">
+                      <time dateTime={row.business_date}>
+                        {formatBusinessDate(row.business_date, true)}
+                      </time>
+                    </th>
+                    <td>
+                      {storeById.get(row.store_id)?.name || row.store_name}
+                    </td>
+                    <td className="numeric">{row.latest_z_counter ?? "–"}</td>
+                    <td className="numeric">
+                      {row.latest_ngrt == null
+                        ? "–"
+                        : formatPHP(row.latest_ngrt)}
+                    </td>
+                    <td className="numeric">{formatPHP(row.net_sales)}</td>
+                    <td className="numeric">{formatPHP(row.vat_amount)}</td>
+                    <td className="nowrap">
+                      {row.latest_z_timestamp
+                        ? formatManilaTime(row.latest_z_timestamp)
+                        : "–"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          ) : (
+            <EmptyState
+              icon={FileSpreadsheet}
+              title="No daily summaries for these dates"
+            >
+              Choose a different date range or branch.
+            </EmptyState>
+          )}
+        </Panel>
+      )}
+    </PortalFrame>
   );
 }
 
-function KpiCard({
+function Metric({
   label,
+  icon: LabelIcon,
   value,
-  sub,
-  trendPct,
-  barColor,
+  detail,
+  trend,
+  featured = false,
 }: {
   label: string;
+  icon: LucideIcon;
   value: string;
-  sub: string;
-  trendPct: number | null;
-  barColor: string;
+  detail?: string;
+  trend: number | null;
+  featured?: boolean;
 }) {
-  const positive = trendPct !== null && trendPct >= 0;
+  const direction = !trend ? "flat" : trend < 0 ? "down" : "up";
+  const Icon =
+    direction === "flat"
+      ? Minus
+      : direction === "down"
+        ? ArrowDownRight
+        : ArrowUpRight;
   return (
-    <div className="bg-white border border-border rounded-xl overflow-hidden flex flex-col justify-between">
-      <div className={`h-1 w-full ${barColor}`} />
-      <div className="p-4 flex-1 flex flex-col justify-between">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-muted-foreground">{label}</span>
-          {trendPct !== null && (
-            <span
-              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-mono font-semibold ${
-                positive
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-red-50 text-destructive"
-              }`}
-            >
-              {positive ? (
-                <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
-              ) : (
-                <ArrowDownRight className="w-3 h-3" aria-hidden="true" />
-              )}
-              {Math.abs(trendPct).toFixed(1)}%
-            </span>
-          )}
-        </div>
-        <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-foreground">
-          {value}
-        </div>
-        <div className="mt-1 text-[11px] text-muted-foreground truncate">{sub}</div>
+    <div className="owner-metric" data-featured={featured}>
+      <div className="owner-metric-heading">
+        <h2>
+          <LabelIcon size={21} aria-hidden="true" />
+          {label}
+        </h2>
+        {trend !== null && (
+          <span
+            className="metric-trend"
+            data-direction={direction}
+            title="Compared with the previous period"
+          >
+            <Icon size={14} aria-hidden="true" />
+            {trend === 0 ? "0%" : `${trend > 0 ? "+" : ""}${trend.toFixed(1)}%`}
+            <span className="sr-only"> vs prior period</span>
+          </span>
+        )}
       </div>
+      <strong>{value}</strong>
+      {detail && <p>{detail}</p>}
     </div>
   );
 }

@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./owner-dashboard.css";
 
 export const metadata: Metadata = {
-  title: "Nexgen POS Cloud — Multi-Branch Admin Monitor",
-  description: "Real-time multi-store POS sales, Z-reading, and audit monitoring.",
+  title: "Nexgen POS Cloud",
+  description:
+    "Store sales, sync health, daily closings, and audit monitoring.",
 };
 
 export default function RootLayout({
@@ -13,7 +15,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-background text-foreground">{children}</body>
+      <body>{children}</body>
     </html>
   );
 }

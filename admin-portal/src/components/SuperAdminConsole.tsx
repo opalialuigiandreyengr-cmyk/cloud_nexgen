@@ -1,20 +1,29 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  ArrowLeft,
+  AlertCircle,
   Building2,
   Check,
   Copy,
   KeyRound,
   Plus,
   RefreshCw,
-  ShieldCheck,
+  Search,
   Store as StoreIcon,
   UserPlus,
 } from "lucide-react";
-import { formatRelativeTime, isStoreOnline } from "@/lib/format";
+import {
+  EmptyState,
+  Panel,
+  PortalFrame,
+  Status,
+  Table,
+  useReportingClock,
+} from "@/components/PortalUi";
+import { createClient } from "@/lib/supabase/client";
+import { formatRelativeTime, getStoreSyncStatus } from "@/lib/format";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import type { Organization, StoreHeartbeat } from "@/lib/types";
 
@@ -34,6 +43,8 @@ interface SuperAdminConsoleProps {
   initialOrgs: Organization[];
   initialStores: AdminStoreRow[];
   initialHeartbeats: StoreHeartbeat[];
+  initialLoadError?: string;
+  snapshotAt: number;
 }
 
 export default function SuperAdminConsole({
@@ -41,10 +52,21 @@ export default function SuperAdminConsole({
   initialOrgs,
   initialStores,
   initialHeartbeats,
+  initialLoadError,
+  snapshotAt,
 }: SuperAdminConsoleProps) {
+  const router = useRouter();
+  const now = useReportingClock(snapshotAt);
+  const [view, setView] = useState("stores");
+  const [search, setSearch] = useState("");
+  const [storeOrganization, setStoreOrganization] = useState("all");
+  const [connectionFilter, setConnectionFilter] = useState("all");
+  const [addStore, setAddStore] = useState(false);
+  const [refreshError, setRefreshError] = useState(initialLoadError || "");
   const [orgs, setOrgs] = useState<Organization[]>(initialOrgs);
   const [stores, setStores] = useState<AdminStoreRow[]>(initialStores);
-  const [heartbeats, setHeartbeats] = useState<StoreHeartbeat[]>(initialHeartbeats);
+  const [heartbeats, setHeartbeats] =
+    useState<StoreHeartbeat[]>(initialHeartbeats);
 
   const [orgName, setOrgName] = useState("");
   const [storeOrgId, setStoreOrgId] = useState(initialOrgs[0]?.id || "");
@@ -61,7 +83,10 @@ export default function SuperAdminConsole({
     key: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string;
@@ -75,12 +100,19 @@ export default function SuperAdminConsole({
   const orgMap = new Map(orgs.map((o) => [o.id, o]));
 
   async function reloadAll() {
-    const res = await fetch("/api/super-admin/organizations");
-    const data = await res.json();
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/super-admin/organizations");
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.error || "Unable to refresh the console.");
       setOrgs(data.organizations || []);
       setStores(data.stores || []);
       setHeartbeats(data.heartbeats || []);
+      setRefreshError("");
+    } catch (err) {
+      setRefreshError(
+        err instanceof Error ? err.message : "Unable to refresh the console.",
+      );
     }
   }
 
@@ -95,15 +127,22 @@ export default function SuperAdminConsole({
         body: JSON.stringify({ name: orgName }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create organization");
+      if (!res.ok)
+        throw new Error(data.error || "Failed to create organization");
 
       setOrgName("");
       if (!storeOrgId) setStoreOrgId(data.organization.id);
       if (!userOrgId) setUserOrgId(data.organization.id);
-      setMessage({ type: "ok", text: `Created organization "${data.organization.name}".` });
+      setMessage({
+        type: "ok",
+        text: `Created organization "${data.organization.name}".`,
+      });
       await reloadAll();
     } catch (err) {
-      setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error",
+      });
     } finally {
       setBusy(false);
     }
@@ -130,10 +169,17 @@ export default function SuperAdminConsole({
       setCopied(false);
       setStoreName("");
       setStoreCode("");
-      setMessage({ type: "ok", text: `Created store "${data.store.name}". Copy its API key below.` });
+      setAddStore(false);
+      setMessage({
+        type: "ok",
+        text: `Created store "${data.store.name}". Copy its API key below.`,
+      });
       await reloadAll();
     } catch (err) {
-      setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error",
+      });
     } finally {
       setBusy(false);
     }
@@ -164,7 +210,10 @@ export default function SuperAdminConsole({
       setUserEmail("");
       setUserPassword("");
     } catch (err) {
-      setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Error",
+      });
     } finally {
       setBusy(false);
     }
@@ -173,13 +222,35 @@ export default function SuperAdminConsole({
   function toggleStoreActive(store: AdminStoreRow) {
     const run = async () => {
       setBusy(true);
+      setMessage(null);
       try {
         const res = await fetch("/api/super-admin/stores", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ store_id: store.id, is_active: !store.is_active }),
+          body: JSON.stringify({
+            store_id: store.id,
+            is_active: !store.is_active,
+          }),
         });
-        if (res.ok) await reloadAll();
+        if (!res.ok) {
+          const data = await res.json();
+          throw new Error(data.error || "Unable to update store access.");
+        }
+        setMessage({
+          type: "ok",
+          text: store.is_active
+            ? `Access revoked for ${store.name}.`
+            : `Access enabled for ${store.name}.`,
+        });
+        await reloadAll();
+      } catch (err) {
+        setMessage({
+          type: "err",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Unable to update store access.",
+        });
       } finally {
         setBusy(false);
       }
@@ -189,7 +260,7 @@ export default function SuperAdminConsole({
       setPendingConfirm({
         title: `Revoke "${store.name}"?`,
         description: `The store (${store.store_code}) will immediately stop syncing to the cloud until you re-enable it.`,
-        confirmLabel: "Revoke Key",
+        confirmLabel: "Revoke access",
         destructive: true,
         action: run,
       });
@@ -203,7 +274,7 @@ export default function SuperAdminConsole({
       title: `Rotate API key for "${store.name}"?`,
       description:
         "A brand-new STORE_API_KEY will be generated and the old key will stop working immediately.",
-      confirmLabel: "Rotate Key",
+      confirmLabel: "Rotate key",
       destructive: false,
       action: async () => {
         setBusy(true);
@@ -220,10 +291,16 @@ export default function SuperAdminConsole({
             setGeneratedKey({ storeName: store.name, key: data.raw_api_key });
             setCopied(false);
           }
-          setMessage({ type: "ok", text: `Rotated API key for "${store.name}".` });
+          setMessage({
+            type: "ok",
+            text: `Rotated API key for "${store.name}".`,
+          });
           await reloadAll();
         } catch (err) {
-          setMessage({ type: "err", text: err instanceof Error ? err.message : "Error" });
+          setMessage({
+            type: "err",
+            text: err instanceof Error ? err.message : "Error",
+          });
         } finally {
           setBusy(false);
         }
@@ -233,395 +310,508 @@ export default function SuperAdminConsole({
 
   async function copyKey() {
     if (!generatedKey) return;
-    await navigator.clipboard.writeText(generatedKey.key);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(generatedKey.key);
+      setCopied(true);
+    } catch {
+      setMessage({
+        type: "err",
+        text: "Clipboard access is unavailable. Select and copy the key manually.",
+      });
+    }
   }
 
-  const onlineStores = stores.filter((s) =>
-    isStoreOnline(hbMap.get(s.id)?.last_seen_at)
+  async function refreshConsole() {
+    setBusy(true);
+    await reloadAll();
+    setBusy(false);
+  }
+
+  async function signOut() {
+    await createClient().auth.signOut();
+    router.push("/login");
+    router.refresh();
+  }
+
+  const sections = [
+    {
+      key: "stores",
+      label: "Stores",
+      icon: StoreIcon,
+      title: "Store network",
+      description: "Monitor connected stores and manage their sync access.",
+    },
+    {
+      key: "organizations",
+      label: "Organizations",
+      icon: Building2,
+      title: "Organizations",
+      description: "Group stores and users under the businesses you manage.",
+    },
+    {
+      key: "users",
+      label: "User access",
+      icon: UserPlus,
+      title: "User access",
+      description: "Create a portal login for a member of an organization.",
+    },
+  ];
+  const page = sections.find(({ key }) => key === view)!;
+  const online = stores.filter(
+    (store) =>
+      getStoreSyncStatus(store.is_active, hbMap.get(store.id), now).online,
   ).length;
+  const disabled = stores.filter((store) => !store.is_active).length;
+  const connectionFilters = [
+    { key: "all", label: "All stores", count: stores.length },
+    { key: "online", label: "Online", count: online },
+    {
+      key: "offline",
+      label: "Offline",
+      count: stores.length - online - disabled,
+    },
+    { key: "revoked", label: "Access revoked", count: disabled },
+  ];
+  const searchTerm = search.trim().toLowerCase();
+  const visibleStores = stores.filter((store) => {
+    const connection = !store.is_active
+      ? "revoked"
+      : getStoreSyncStatus(true, hbMap.get(store.id), now).online
+        ? "online"
+        : "offline";
+    return (
+      (connectionFilter === "all" || connectionFilter === connection) &&
+      (storeOrganization === "all" || store.org_id === storeOrganization) &&
+      [store.name, store.store_code, orgMap.get(store.org_id)?.name].some(
+        (value) => value?.toLowerCase().includes(searchTerm),
+      )
+    );
+  });
+  const organizationOptions = (
+    <>
+      <option value="">Select an organization</option>
+      {orgs.map((org) => (
+        <option key={org.id} value={org.id}>
+          {org.name}
+        </option>
+      ))}
+    </>
+  );
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="bg-slate-950 text-white border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-primary text-white flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-white">
-                Nexgen POS — Super-Admin Console
-              </h1>
-              <p className="text-xs text-slate-400">
-                Provision organizations, store API keys, and client logins ({adminEmail})
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
+    <PortalFrame
+      workspace="Platform administration"
+      email={adminEmail}
+      title={page.title}
+      description={page.description}
+      items={sections}
+      active={view}
+      onNavigate={setView}
+      onSignOut={() => void signOut()}
+      switchTo={{ href: "/?view=owner", label: "Owner dashboard" }}
+      actions={
+        <>
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => void refreshConsole()}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            Refresh
+          </button>
+          {view === "stores" && (
             <button
               type="button"
-              onClick={() => void reloadAll()}
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              className="button primary"
+              aria-expanded={addStore}
+              aria-controls="add-store"
+              onClick={() => setAddStore(!addStore)}
             >
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              Refresh
+              <Plus size={17} aria-hidden="true" />
+              {addStore ? "Close form" : "Add store"}
             </button>
-            <Link
-              href="/?view=owner"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              Owner View
-            </Link>
-          </div>
+          )}
+        </>
+      }
+    >
+      {refreshError && (
+        <div role="alert" className="notice error">
+          <AlertCircle size={18} aria-hidden="true" />
+          {refreshError}
         </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {/* Fleet KPIs */}
-        <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="bg-white border border-border rounded-xl p-3.5">
-            <div className="text-xs text-muted-foreground">Organizations</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums">{orgs.length}</div>
-          </div>
-          <div className="bg-white border border-border rounded-xl p-3.5">
-            <div className="text-xs text-muted-foreground">Total Stores</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums">{stores.length}</div>
-          </div>
-          <div className="bg-white border border-border rounded-xl p-3.5">
-            <div className="text-xs text-muted-foreground">Online Now</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-600">
-              {onlineStores}
-            </div>
-          </div>
-          <div className="bg-white border border-border rounded-xl p-3.5">
-            <div className="text-xs text-muted-foreground">Offline</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-muted-foreground">
-              {stores.length - onlineStores}
-            </div>
-          </div>
-        </section>
-
-        {message && (
-          <div
-            role="status"
-            className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
-              message.type === "ok"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : "bg-red-50 border-red-200 text-destructive"
-            }`}
-          >
-            {message.text}
-          </div>
-        )}
-
-        {generatedKey && (
-          <div className="rounded-xl border-2 border-accent bg-amber-50 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-foreground">
-                <KeyRound className="w-4 h-4 text-accent" aria-hidden="true" />
-                One-Time Store API Key for {generatedKey.storeName}
-              </div>
-              <button
-                type="button"
-                onClick={() => void copyKey()}
-                className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
-              >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? "Copied!" : "Copy Key"}
-              </button>
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Save this key now—only its SHA-256 hash is stored. Add it to the store POS{" "}
-              <code className="font-mono">.env</code> as{" "}
-              <code className="font-mono">STORE_API_KEY</code>:
-            </p>
-            <pre className="mt-2 rounded-lg bg-white border border-amber-200 p-2.5 text-xs font-mono text-foreground overflow-x-auto">
-              STORE_API_KEY={generatedKey.key}
-            </pre>
-          </div>
-        )}
-
-        {/* 3 Provisioning Cards */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* 1. Create Organization */}
-          <form
-            onSubmit={handleCreateOrg}
-            className="bg-white border border-border rounded-xl p-4 space-y-3"
-          >
-            <h2 className="text-sm font-bold text-foreground flex items-center gap-1.5">
-              <Building2 className="w-4 h-4 text-primary" aria-hidden="true" />
-              1. Create Organization
-            </h2>
-            <div>
-              <label htmlFor="sa-org-name" className="block text-xs font-medium text-muted-foreground mb-1">
-                Business / Brand Name
-              </label>
-              <input
-                id="sa-org-name"
-                type="text"
-                required
-                value={orgName}
-                onChange={(e) => setOrgName(e.target.value)}
-                placeholder="e.g. Savore Foods"
-                className="w-full rounded-lg border border-border px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              />
-            </div>
+      )}
+      {message && (
+        <div
+          role={message.type === "err" ? "alert" : "status"}
+          className={`notice ${message.type === "err" ? "error" : "success"}`}
+        >
+          {message.type === "err" ? (
+            <AlertCircle size={18} aria-hidden="true" />
+          ) : (
+            <Check size={18} aria-hidden="true" />
+          )}
+          {message.text}
+        </div>
+      )}
+      {generatedKey && (
+        <Panel
+          title={`API key for ${generatedKey.storeName}`}
+          description="Save this key now. It is shown only once. Add it to the store POS .env file as STORE_API_KEY."
+          className="key-panel"
+          action={
             <button
-              type="submit"
-              disabled={busy}
-              className="w-full cursor-pointer inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+              type="button"
+              className="text-button"
+              onClick={() => setGeneratedKey(null)}
             >
-              <Plus className="w-3.5 h-3.5" />
-              Create Organization
+              Dismiss
             </button>
-          </form>
-
-          {/* 2. Create Store */}
-          <form
-            onSubmit={handleCreateStore}
-            className="bg-white border border-border rounded-xl p-4 space-y-3"
-          >
-            <h2 className="text-sm font-bold text-foreground flex items-center gap-1.5">
-              <StoreIcon className="w-4 h-4 text-primary" aria-hidden="true" />
-              2. Add Store &amp; Generate Key
-            </h2>
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-1">
-                Organization
-              </label>
-              <select
-                required
-                value={storeOrgId}
-                onChange={(e) => setStoreOrgId(e.target.value)}
-                className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="">Select organization...</option>
-                {orgs.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
-                  Branch Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={storeName}
-                  onChange={(e) => setStoreName(e.target.value)}
-                  placeholder="Savore Makati"
-                  className="w-full rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
-                  Store Code
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={storeCode}
-                  onChange={(e) => setStoreCode(e.target.value)}
-                  placeholder="savore-makati"
-                  className="w-full rounded-lg border border-border px-2.5 py-1.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </div>
-            </div>
+          }
+        >
+          <div className="key-content">
+            <pre>STORE_API_KEY={generatedKey.key}</pre>
             <button
-              type="submit"
-              disabled={busy || !storeOrgId}
-              className="w-full cursor-pointer inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+              type="button"
+              className="button primary"
+              onClick={() => void copyKey()}
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              Create Store &amp; Key
+              {copied ? (
+                <Check size={16} aria-hidden="true" />
+              ) : (
+                <Copy size={16} aria-hidden="true" />
+              )}
+              {copied ? "Copied" : "Copy key"}
             </button>
-          </form>
+            <span className="sr-only" role="status">
+              {copied ? "API key copied to clipboard" : ""}
+            </span>
+          </div>
+        </Panel>
+      )}
 
-          {/* 3. Create Client Login */}
-          <form
-            onSubmit={handleCreateUser}
-            className="bg-white border border-border rounded-xl p-4 space-y-3"
-          >
-            <h2 className="text-sm font-bold text-foreground flex items-center gap-1.5">
-              <UserPlus className="w-4 h-4 text-primary" aria-hidden="true" />
-              3. Create Client Login
-            </h2>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
+      {view === "stores" && (
+        <>
+          <div id="add-store" hidden={!addStore}>
+            <Panel
+              title="Add a store"
+              description={
+                orgs.length
+                  ? "Register a branch and generate its sync key."
+                  : "Create an organization before adding a store."
+              }
+              action={
+                !orgs.length && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setView("organizations")}
+                  >
+                    Go to organizations
+                  </button>
+                )
+              }
+            >
+              <form
+                onSubmit={handleCreateStore}
+                className="admin-form wide-form"
+              >
+                <label className="field">
                   Organization
+                  <select
+                    required
+                    value={storeOrgId}
+                    onChange={(event) => setStoreOrgId(event.target.value)}
+                  >
+                    {organizationOptions}
+                  </select>
                 </label>
-                <select
-                  required
-                  value={userOrgId}
-                  onChange={(e) => setUserOrgId(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                <label className="field">
+                  Branch name
+                  <input
+                    required
+                    value={storeName}
+                    onChange={(event) => setStoreName(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  Store code
+                  <input
+                    required
+                    value={storeCode}
+                    placeholder="e.g. makati-central"
+                    onChange={(event) => setStoreCode(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="button primary"
+                  disabled={busy || !storeOrgId}
                 >
-                  <option value="">Select org...</option>
-                  {orgs.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
+                  <KeyRound size={16} aria-hidden="true" />
+                  Create store and key
+                </button>
+              </form>
+            </Panel>
+          </div>
+          <Panel
+            title="Store directory"
+            description={`${visibleStores.length} of ${stores.length} stores`}
+          >
+            <div
+              className="connection-filters"
+              role="group"
+              aria-label="Store connections"
+            >
+              {connectionFilters.map(({ key, label, count }) => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={connectionFilter === key}
+                  onClick={() => setConnectionFilter(key)}
+                >
+                  {label}
+                  <span>{count.toLocaleString("en-PH")}</span>
+                </button>
+              ))}
+            </div>
+            <p role="status" className="sr-only">
+              {visibleStores.length} matching stores
+            </p>
+            <div className="directory-filters">
+              <label className="field">
+                Search stores
+                <span className="with-icon">
+                  <Search size={17} aria-hidden="true" />
+                  <input
+                    type="search"
+                    placeholder="Name, code or organization"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </span>
+              </label>
+              <label className="field">
+                Organization
+                <select
+                  value={storeOrganization}
+                  onChange={(event) => setStoreOrganization(event.target.value)}
+                >
+                  <option value="all">All organizations</option>
+                  {orgs.map((org) => (
+                    <option key={org.id} value={org.id}>
+                      {org.name}
                     </option>
                   ))}
                 </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
-                  Role
-                </label>
-                <select
-                  value={userRole}
-                  onChange={(e) => setUserRole(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  <option value="owner">Owner</option>
-                  <option value="area_manager">Area Manager</option>
-                  <option value="accountant">Accountant</option>
-                  <option value="manager">Manager</option>
-                </select>
-              </div>
+              </label>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
-                  Email
-                </label>
+            {visibleStores.length ? (
+              <Table name="Connected stores and sync access">
+                <thead>
+                  <tr>
+                    <th scope="col">Store</th>
+                    <th scope="col">Organization</th>
+                    <th scope="col">Sync status</th>
+                    <th scope="col">Last seen</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Key prefix</th>
+                    <th scope="col">Access actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleStores.map((store) => {
+                    const hb = hbMap.get(store.id);
+                    const sync = getStoreSyncStatus(store.is_active, hb, now);
+                    return (
+                      <tr key={store.id}>
+                        <th scope="row">
+                          {store.name}
+                          <small>{store.store_code}</small>
+                        </th>
+                        <td>
+                          {orgMap.get(store.org_id)?.name || store.org_id}
+                        </td>
+                        <td>
+                          <Status tone={sync.tone}>{sync.label}</Status>
+                        </td>
+                        <td className="nowrap">
+                          {hb ? formatRelativeTime(hb.last_seen_at, now) : "–"}
+                        </td>
+                        <td>{hb?.app_version || "–"}</td>
+                        <td>
+                          <code>{store.api_key_prefix}…</code>
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="button small"
+                              disabled={busy}
+                              aria-label={`Rotate key for ${store.name}`}
+                              onClick={() => rotateStoreKey(store)}
+                            >
+                              Rotate key
+                            </button>
+                            <button
+                              type="button"
+                              className={`button small${store.is_active ? " danger-text" : ""}`}
+                              disabled={busy}
+                              aria-label={`${store.is_active ? "Revoke" : "Enable"} access for ${store.name}`}
+                              onClick={() => toggleStoreActive(store)}
+                            >
+                              {store.is_active
+                                ? "Revoke access"
+                                : "Enable access"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            ) : (
+              <EmptyState
+                icon={StoreIcon}
+                title={stores.length ? "No matching stores" : "No stores yet"}
+              >
+                {stores.length
+                  ? "Try another search, organization, or connection filter."
+                  : "Add a store to set up its sync access."}
+              </EmptyState>
+            )}
+          </Panel>
+        </>
+      )}
+
+      {view === "organizations" && (
+        <>
+          <Panel title="Add an organization">
+            <form className="admin-form wide-form" onSubmit={handleCreateOrg}>
+              <label className="field">
+                Business or brand name
                 <input
-                  type="email"
                   required
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                  placeholder="owner@client.com"
-                  className="w-full rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  value={orgName}
+                  onChange={(event) => setOrgName(event.target.value)}
                 />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
-                  Password (min 6)
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={userPassword}
-                  onChange={(e) => setUserPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-lg border border-border px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </div>
+              </label>
+              <button type="submit" className="button primary" disabled={busy}>
+                <Plus size={17} aria-hidden="true" />
+                Create organization
+              </button>
+            </form>
+          </Panel>
+          <Panel
+            title="Organization directory"
+            description={`${orgs.length} ${orgs.length === 1 ? "organization" : "organizations"}`}
+          >
+            {orgs.length ? (
+              <Table name="Organization directory">
+                <thead>
+                  <tr>
+                    <th scope="col">Organization</th>
+                    <th scope="col">Slug</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className="numeric">
+                      Stores
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orgs.map((org) => (
+                    <tr key={org.id}>
+                      <th scope="row">{org.name}</th>
+                      <td>{org.slug}</td>
+                      <td className="capitalize">{org.status}</td>
+                      <td className="numeric">
+                        {
+                          stores.filter((store) => store.org_id === org.id)
+                            .length
+                        }
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            ) : (
+              <EmptyState icon={Building2} title="No organizations yet">
+                Create an organization to add stores and users.
+              </EmptyState>
+            )}
+          </Panel>
+        </>
+      )}
+
+      {view === "users" && (
+        <Panel
+          title="Create a login"
+          description={
+            orgs.length
+              ? undefined
+              : "Create an organization before adding a user."
+          }
+          className="user-form-panel"
+        >
+          <form className="admin-form user-form" onSubmit={handleCreateUser}>
+            <label className="field">
+              Organization
+              <select
+                required
+                value={userOrgId}
+                onChange={(event) => setUserOrgId(event.target.value)}
+              >
+                {organizationOptions}
+              </select>
+            </label>
+            <label className="field">
+              Role
+              <select
+                value={userRole}
+                onChange={(event) => setUserRole(event.target.value)}
+              >
+                <option value="owner">Owner</option>
+                <option value="area_manager">Area manager</option>
+                <option value="accountant">Accountant</option>
+                <option value="manager">Manager</option>
+              </select>
+            </label>
+            <label className="field">
+              Email address
+              <input
+                required
+                type="email"
+                autoComplete="off"
+                value={userEmail}
+                onChange={(event) => setUserEmail(event.target.value)}
+              />
+            </label>
+            <div className="field">
+              <label htmlFor="admin-password">Password</label>
+              <input
+                id="admin-password"
+                required
+                type="password"
+                minLength={6}
+                autoComplete="new-password"
+                aria-describedby="admin-password-hint"
+                value={userPassword}
+                onChange={(event) => setUserPassword(event.target.value)}
+              />
+              <small id="admin-password-hint">At least 6 characters</small>
             </div>
             <button
               type="submit"
+              className="button primary"
               disabled={busy || !userOrgId}
-              className="w-full cursor-pointer inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
             >
-              <UserPlus className="w-3.5 h-3.5" />
-              Create Login Credentials
+              <UserPlus size={17} aria-hidden="true" />
+              Create login
             </button>
           </form>
-        </section>
-
-        {/* Fleet Health Table */}
-        <section className="bg-white border border-border rounded-xl p-4">
-          <h2 className="text-sm font-bold text-foreground mb-3">
-            All Client Stores &amp; Fleet Health
-          </h2>
-          <div
-            tabIndex={0}
-            role="region"
-            aria-label="Client stores and fleet health"
-            className="table-wrapper"
-          >
-            <table className="text-xs">
-              <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="py-2 font-medium">Organization</th>
-                  <th className="py-2 font-medium">Store</th>
-                  <th className="py-2 font-medium">Code</th>
-                  <th className="py-2 font-medium">Key Prefix</th>
-                  <th className="py-2 font-medium">Status</th>
-                  <th className="py-2 font-medium">Last Synced</th>
-                  <th className="py-2 font-medium">Version</th>
-                  <th className="py-2 font-medium text-right">Access</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stores.map((s) => {
-                  const hb = hbMap.get(s.id);
-                  const online = isStoreOnline(hb?.last_seen_at);
-                  return (
-                    <tr
-                      key={s.id}
-                      className="border-b border-slate-100 last:border-0 hover:bg-muted/40"
-                    >
-                      <td className="py-2 font-medium">
-                        {orgMap.get(s.org_id)?.name || s.org_id}
-                      </td>
-                      <td className="py-2 font-semibold text-foreground">{s.name}</td>
-                      <td className="py-2 font-mono">{s.store_code}</td>
-                      <td className="py-2 font-mono text-muted-foreground">
-                        {s.api_key_prefix}…
-                      </td>
-                      <td className="py-2">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            online
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
-                          {online ? "Online" : "Offline"}
-                        </span>
-                      </td>
-                      <td className="py-2 text-muted-foreground">
-                        {formatRelativeTime(hb?.last_seen_at)}
-                      </td>
-                      <td className="py-2 font-mono">{hb?.app_version || "-"}</td>
-                      <td className="py-2 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void rotateStoreKey(s)}
-                          className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium border border-border bg-white text-foreground hover:bg-muted disabled:opacity-50"
-                        >
-                          Rotate Key
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void toggleStoreActive(s)}
-                          className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold border disabled:opacity-50 ${
-                            s.is_active
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                              : "border-red-200 bg-red-50 text-destructive hover:bg-red-100"
-                          }`}
-                        >
-                          {s.is_active ? "Active" : "Revoked"}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {stores.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="py-6 text-center text-xs text-muted-foreground">
-                      No stores created yet. Use cards 1–3 above to provision your first client branch.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </main>
+        </Panel>
+      )}
 
       <ConfirmDialog
         open={pendingConfirm !== null}
@@ -636,6 +826,6 @@ export default function SuperAdminConsole({
           if (action) void action();
         }}
       />
-    </div>
+    </PortalFrame>
   );
 }

@@ -35,6 +35,7 @@ export default async function HomePage({
 
   const today = getManilaDateString(0);
   const ytdStart = `${today.slice(0, 4)}-01-01`;
+  const historyStart = [ytdStart, getManilaDateString(-59)].sort()[0];
 
   const [orgRes, storesRes, hbRes, sumRes, auditRes] = await Promise.all([
     supabase.from("organizations").select("id, name, slug, status").limit(1),
@@ -46,7 +47,7 @@ export default async function HomePage({
     supabase
       .from("daily_summaries")
       .select("*")
-      .gte("business_date", ytdStart)
+      .gte("business_date", historyStart)
       .lte("business_date", today)
       .order("business_date", { ascending: false }),
     supabase
@@ -56,7 +57,8 @@ export default async function HomePage({
       .limit(100),
   ]);
 
-  const organization = ((orgRes.data || [])[0] as Organization | undefined) || null;
+  const organization =
+    ((orgRes.data || [])[0] as Organization | undefined) || null;
   const stores = (storesRes.data || []) as Store[];
   const heartbeats = (hbRes.data || []) as StoreHeartbeat[];
   const summaries = (sumRes.data || []) as DailySummary[];
@@ -65,14 +67,25 @@ export default async function HomePage({
   return (
     <DashboardShell
       userEmail={user.email || ""}
+      snapshotAt={Date.now()}
       isSuperAdmin={superAdmin}
       organization={organization}
       stores={stores}
       heartbeats={heartbeats}
       initialSummaries={summaries}
       initialAudits={audits}
-      initialFrom={today}
+      initialFrom={getManilaDateString(-29)}
       initialTo={today}
+      initialHistoryStart={historyStart}
+      initialLoadError={
+        orgRes.error ||
+        storesRes.error ||
+        hbRes.error ||
+        sumRes.error ||
+        auditRes.error
+          ? "Some dashboard data could not be loaded."
+          : undefined
+      }
     />
   );
 }
