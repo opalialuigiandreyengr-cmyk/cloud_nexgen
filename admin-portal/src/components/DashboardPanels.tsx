@@ -14,6 +14,34 @@ const axisFormatter = new Intl.NumberFormat("en-PH", {
   maximumFractionDigits: 1,
 });
 
+const CHART_PALETTE = [
+  "#10B981", // POS Emerald
+  "#3B82F6", // POS Blue
+  "#8B5CF6", // POS Purple
+  "#F59E0B", // POS Amber
+  "#06B6D4", // POS Cyan
+  "#14B8A6", // POS Teal
+  "#EF4444", // POS Red
+];
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
+function describeArc(
+  cx: number,
+  cy: number,
+  r: number,
+  startAngle: number,
+  endAngle: number,
+) {
+  const start = polarToCartesian(cx, cy, r, endAngle);
+  const end = polarToCartesian(cx, cy, r, startAngle);
+  const largeArc = endAngle - startAngle <= 180 ? "0" : "1";
+  return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y}`;
+}
+
 export function SalesChart({
   values,
   from,
@@ -29,6 +57,7 @@ export function SalesChart({
 }) {
   const [focusedDate, setFocusedDate] = useState<string | null>(null);
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [chartMode, setChartMode] = useState<"area" | "bars">("area");
   const gradientId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -104,18 +133,36 @@ export function SalesChart({
 
   return (
     <div className="sales-chart">
-      {activePoint && (
-        <div className="chart-readout" aria-hidden="true">
-          <time dateTime={activePoint[0]}>
-            {formatBusinessDate(activePoint[0], true)}
-          </time>
-          <strong>
-            {activePoint[1] === undefined
-              ? "No sales summary"
-              : formatPHP(activePoint[1])}
-          </strong>
+      <div className="chart-toolbar">
+        {activePoint && (
+          <div className="chart-readout" aria-hidden="true">
+            <time dateTime={activePoint[0]}>
+              {formatBusinessDate(activePoint[0], true)}
+            </time>
+            <strong>
+              {activePoint[1] === undefined
+                ? "No sales summary"
+                : formatPHP(activePoint[1])}
+            </strong>
+          </div>
+        )}
+        <div className="mix-sort-switch" role="group" aria-label="Chart style">
+          <button
+            type="button"
+            aria-pressed={chartMode === "area"}
+            onClick={() => setChartMode("area")}
+          >
+            Trend
+          </button>
+          <button
+            type="button"
+            aria-pressed={chartMode === "bars"}
+            onClick={() => setChartMode("bars")}
+          >
+            Bars
+          </button>
         </div>
-      )}
+      </div>
       <div
         className="chart-scroll"
         ref={scrollRef}
@@ -158,35 +205,59 @@ export function SalesChart({
                   y2="1"
                   gradientUnits="objectBoundingBox"
                 >
-                  <stop stopColor="#67c777" stopOpacity=".48" />
-                  <stop offset="1" stopColor="#67c777" stopOpacity=".09" />
+                  <stop offset="0%" stopColor="#10B981" stopOpacity=".46" />
+                  <stop offset="55%" stopColor="#06B6D4" stopOpacity=".18" />
+                  <stop offset="100%" stopColor="#3B82F6" stopOpacity=".02" />
                 </linearGradient>
               </defs>
-              {segments.map((points) => {
-                const [first, ...rest] = points;
-                const line = rest.reduce((path, point, index) => {
-                  const previous = points[index];
-                  const middleX = (previous.x + point.x) / 2;
-                  return `${path} C${middleX},${previous.y} ${middleX},${point.y} ${point.x},${point.y}`;
-                }, `M${first.x},${first.y}`);
-                const baseline = 200 - percent(0) * 2;
-                const end = points[points.length - 1].x;
-                return (
-                  <g key={first.x}>
-                    <path
-                      d={`${line} L${end},${baseline} L${first.x},${baseline} Z`}
-                      fill={`url(#${gradientId})`}
-                    />
-                    <path
-                      d={line}
-                      fill="none"
-                      stroke="#13842c"
-                      strokeWidth="2.4"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </g>
-                );
-              })}
+              {chartMode === "area"
+                ? segments.map((points) => {
+                    const [first, ...rest] = points;
+                    const line = rest.reduce((path, point, index) => {
+                      const previous = points[index];
+                      const middleX = (previous.x + point.x) / 2;
+                      return `${path} C${middleX},${previous.y} ${middleX},${point.y} ${point.x},${point.y}`;
+                    }, `M${first.x},${first.y}`);
+                    const baseline = 200 - percent(0) * 2;
+                    const end = points[points.length - 1].x;
+                    return (
+                      <g key={first.x}>
+                        <path
+                          d={`${line} L${end},${baseline} L${first.x},${baseline} Z`}
+                          fill={`url(#${gradientId})`}
+                        />
+                        <path
+                          d={line}
+                          fill="none"
+                          stroke="#10B981"
+                          strokeWidth="2.6"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </g>
+                    );
+                  })
+                : series.map(([, value], idx) => {
+                    if (value === undefined) return null;
+                    const barW = Math.max(8, (1000 / series.length) * 0.56);
+                    const cx = ((idx + 0.5) / series.length) * 1000;
+                    const topY = 200 - percent(value) * 2;
+                    const zeroY = 200 - percent(0) * 2;
+                    const h = Math.max(2, Math.abs(zeroY - topY));
+                    const y = Math.min(topY, zeroY);
+                    const isActive = idx === activeIndex;
+                    return (
+                      <rect
+                        key={idx}
+                        x={cx - barW / 2}
+                        y={y}
+                        width={barW}
+                        height={h}
+                        rx={4}
+                        fill={isActive ? "#10B981" : "#3B82F6"}
+                        fillOpacity={isActive ? 0.95 : 0.72}
+                      />
+                    );
+                  })}
             </svg>
             <div
               className="chart-series"
@@ -287,40 +358,114 @@ export function Breakdown({
   entries: [string, { count: number; amount: number }][];
   icon?: LucideIcon;
 }) {
+  const [hovered, setHovered] = useState<string | null>(null);
   const total = entries.reduce(
     (sum, [, entry]) => sum + Math.max(0, entry.amount),
     0,
   );
+
+  let cursorAngle = 0;
+  const segments = entries.map(([name, entry], idx) => {
+    const val = Math.max(0, entry.amount);
+    const sweep = total > 0 ? (val / total) * 360 : 0;
+    const start = cursorAngle;
+    const end = cursorAngle + Math.max(0, sweep - (entries.length > 1 ? 2 : 0));
+    cursorAngle += sweep;
+    return {
+      name,
+      count: entry.count,
+      amount: entry.amount,
+      share: total > 0 ? (val / total) * 100 : 0,
+      color: CHART_PALETTE[idx % CHART_PALETTE.length],
+      start,
+      end,
+    };
+  });
+
+  const activeSeg = segments.find((s) => s.name === hovered);
+
   return (
     <Panel title={title} icon={icon} className="owner-breakdown">
       {entries.length ? (
-        <ul className="breakdown-list">
-          {entries.map(([name, { count, amount }]) => (
-            <li key={name}>
-              <div>
-                <span className="breakdown-name">
-                  {name.toLowerCase().replace(/[\s_-]/g, "") === "dinein"
-                    ? "Dine-in"
-                    : name.replace(/[_-]/g, " ")}{" "}
-                  <small>({count.toLocaleString("en-PH")})</small>
-                </span>
-                <strong>{formatPHP(amount)}</strong>
-                {total > 0 && (
-                  <span className="breakdown-share">
-                    {((Math.max(0, amount) / total) * 100).toFixed(1)}%
+        <div className="breakdown-donut-layout">
+          <div className="donut-wrap" aria-hidden="true">
+            <svg viewBox="0 0 140 140" className="donut-svg">
+              <circle
+                cx="70"
+                cy="70"
+                r="52"
+                fill="none"
+                stroke="rgba(148, 163, 184, 0.12)"
+                strokeWidth="15"
+              />
+              {segments.map((seg) =>
+                seg.end > seg.start ? (
+                  <path
+                    key={seg.name}
+                    d={describeArc(70, 70, 52, seg.start, seg.end)}
+                    fill="none"
+                    stroke={seg.color}
+                    strokeWidth={hovered === seg.name ? 18 : 15}
+                    strokeLinecap="round"
+                    style={{
+                      opacity: hovered && hovered !== seg.name ? 0.38 : 1,
+                      transition: "all 180ms ease",
+                    }}
+                    onMouseEnter={() => setHovered(seg.name)}
+                    onMouseLeave={() => setHovered(null)}
+                  />
+                ) : null,
+              )}
+            </svg>
+            <div className="donut-center">
+              <small>
+                {activeSeg
+                  ? activeSeg.name.replace(/[_-]/g, " ")
+                  : "Total"}
+              </small>
+              <strong>
+                {axisFormatter.format(activeSeg ? activeSeg.amount : total)}
+              </strong>
+            </div>
+          </div>
+          <ul className="breakdown-list">
+            {segments.map((seg) => (
+              <li
+                key={seg.name}
+                onMouseEnter={() => setHovered(seg.name)}
+                onMouseLeave={() => setHovered(null)}
+              >
+                <div>
+                  <span className="breakdown-name">
+                    <span
+                      className="legend-dot"
+                      style={{ background: seg.color }}
+                      aria-hidden="true"
+                    />
+                    {seg.name.toLowerCase().replace(/[\s_-]/g, "") === "dinein"
+                      ? "Dine-in"
+                      : seg.name.replace(/[_-]/g, " ")}{" "}
+                    <small>({seg.count.toLocaleString("en-PH")})</small>
                   </span>
-                )}
-              </div>
-              <span className="breakdown-track" aria-hidden="true">
-                <span
-                  style={{
-                    width: `${total > 0 ? (Math.max(0, amount) / total) * 100 : 0}%`,
-                  }}
-                />
-              </span>
-            </li>
-          ))}
-        </ul>
+                  <strong>{formatPHP(seg.amount)}</strong>
+                  {total > 0 && (
+                    <span className="breakdown-share">
+                      {seg.share.toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+                <span className="breakdown-track" aria-hidden="true">
+                  <span
+                    style={{
+                      width: `${seg.share}%`,
+                      background: seg.color,
+                    }}
+                  />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : (
         <EmptyState icon={ListFilter} title="No breakdown available">
           Synced totals appear here for the selected period.
