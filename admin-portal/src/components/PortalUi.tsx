@@ -3,8 +3,8 @@ import {
   ArrowUpRight,
   ChevronDown,
   LogOut,
-  Utensils,
-  ScanBarcode,
+  Moon,
+  Sun,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -21,8 +21,14 @@ export function useReportingClock(snapshotAt: number) {
 export function Brand() {
   return (
     <div className="portal-brand">
-      <span className="brand-mark">
-        <ScanBarcode size={23} aria-hidden="true" />
+      <span className="brand-mark brand-mark-logo">
+        <img
+          src="/nexgen-box-logo.png"
+          alt="NexGen POS"
+          width={28}
+          height={28}
+          className="brand-logo-img"
+        />
       </span>
       <span>
         Nexgen<span className="brand-product">POS Cloud</span>
@@ -65,6 +71,29 @@ export function PortalFrame({
   sidebar = false,
   children,
 }: PortalFrameProps) {
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("nexgen-cloud-theme");
+      if (saved === "light" || saved === "dark") {
+        setTheme(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      window.localStorage.setItem("nexgen-cloud-theme", next);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   const renderItems = (links: PortalFrameProps["items"]) =>
     links.map(({ key, label, icon: Icon }) => (
       <li key={key}>
@@ -79,7 +108,10 @@ export function PortalFrame({
       </li>
     ));
   return (
-    <div className={`portal-frame${sidebar ? " owner-dashboard" : ""}`}>
+    <div
+      className={`portal-frame${sidebar ? " owner-dashboard" : ""}`}
+      data-theme={sidebar ? theme : undefined}
+    >
       <a className="skip-link" href="#portal-title">
         Skip to main content
       </a>
@@ -87,7 +119,13 @@ export function PortalFrame({
         <aside className="owner-sidebar">
           <div className="owner-identity">
             <span className="owner-mark">
-              <Utensils size={23} aria-hidden="true" />
+              <img
+                src="/nexgen-box-logo.png"
+                alt="NexGen POS"
+                width={26}
+                height={26}
+                className="owner-logo-img"
+              />
             </span>
             <div>
               <strong>{workspace}</strong>
@@ -121,6 +159,20 @@ export function PortalFrame({
                 <small title={email}>{email}</small>
               </div>
             </div>
+            <button
+              type="button"
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+              title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+            >
+              {theme === "dark" ? (
+                <Sun size={17} aria-hidden="true" />
+              ) : (
+                <Moon size={17} aria-hidden="true" />
+              )}
+              <span>{theme === "dark" ? "Light mode" : "Night mode"}</span>
+            </button>
             <button type="button" onClick={onSignOut}>
               <LogOut size={18} aria-hidden="true" /> Sign out
             </button>

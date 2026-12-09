@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   title: "Nexgen POS Cloud",
   description:
     "Store sales, sync health, daily closings, and audit monitoring.",
+  icons: {
+    icon: "/nexgen-box-logo.png",
+  },
 };
 
 export default function RootLayout({
