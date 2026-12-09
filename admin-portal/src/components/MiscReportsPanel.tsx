@@ -244,12 +244,15 @@ export function MiscReportsPanel({
           {reportCards.map((card) => {
             const Icon = card.icon;
             return (
-              <div key={card.key} className="misc-cloud-card">
+              <div
+                key={card.key}
+                className={`misc-cloud-card misc-cat-${card.category}`}
+              >
                 <div className="misc-cloud-card-head">
                   <span className="misc-cloud-icon">
-                    <Icon size={19} aria-hidden="true" />
+                    <Icon size={18} aria-hidden="true" />
                   </span>
-                  <div>
+                  <div className="misc-cloud-copy">
                     <h3>{card.title}</h3>
                     <p>{card.sub}</p>
                   </div>
@@ -258,7 +261,7 @@ export function MiscReportsPanel({
                   <span className="misc-format-badge">{card.format}</span>
                   <button
                     type="button"
-                    className="button primary"
+                    className="button primary misc-dl-btn"
                     onClick={card.onDownload}
                   >
                     <Download size={14} aria-hidden="true" />
@@ -279,12 +282,12 @@ export function MiscReportsPanel({
         >
           <div className="misc-cloud-grid">
             {visibleBooks.map((book) => (
-              <div key={book.key} className="misc-cloud-card">
+              <div key={book.key} className="misc-cloud-card misc-cat-book">
                 <div className="misc-cloud-card-head">
                   <span className="misc-cloud-icon">
-                    <BookOpen size={19} aria-hidden="true" />
+                    <BookOpen size={18} aria-hidden="true" />
                   </span>
-                  <div>
+                  <div className="misc-cloud-copy">
                     <h3>{book.title}</h3>
                     <p>{book.sub}</p>
                   </div>
@@ -293,7 +296,7 @@ export function MiscReportsPanel({
                   <span className="misc-format-badge">{book.group} · .xlsx</span>
                   <button
                     type="button"
-                    className="button"
+                    className="button misc-dl-btn"
                     onClick={() =>
                       exportSalesBookXlsx(
                         book.key,

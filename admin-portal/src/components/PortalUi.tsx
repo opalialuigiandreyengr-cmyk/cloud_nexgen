@@ -230,8 +230,9 @@ export function PortalFrame({
             </h1>
             <p>{description}</p>
           </div>
-          {actions && <div className="page-actions">{actions}</div>}
+          {!sidebar && actions && <div className="page-actions">{actions}</div>}
         </div>
+        {sidebar && actions && <div className="page-actions">{actions}</div>}
         {children}
       </main>
     </div>
