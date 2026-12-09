@@ -4,6 +4,7 @@ import { useMemo, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
   AlertCircle,
   ArrowDownRight,
   ArrowRight,
@@ -11,14 +12,15 @@ import {
   BarChart3,
   Boxes,
   CreditCard,
+  Eye,
   House,
   Layers3,
   Minus,
   CalendarDays,
   Download,
   FileSpreadsheet,
+  FolderDown,
   RefreshCw,
-  ShieldAlert,
   ShoppingBag,
   Star,
   Store as StoreIcon,
@@ -38,6 +40,10 @@ import {
 } from "@/components/PortalUi";
 import { SalesChart, Breakdown, Rankings } from "@/components/DashboardPanels";
 import { BranchRegister } from "@/components/BranchRegister";
+import { ZReadingModal } from "@/components/ZReadingModal";
+import { CategoryMixPanel, ProductMixPanel } from "@/components/MixPanels";
+import { MiscReportsPanel } from "@/components/MiscReportsPanel";
+import { ActivityLogsPanel } from "@/components/ActivityLogsPanel";
 import { createClient } from "@/lib/supabase/client";
 import {
   formatPHP,
@@ -47,12 +53,15 @@ import {
   getManilaDateString,
   getStoreSyncStatus,
 } from "@/lib/format";
+import type { CategoryMixRow, ProductMixRow } from "@/lib/reportExports";
 import type {
   DailySummary,
   Organization,
   Store,
   StoreHeartbeat,
+  SyncedActivityLog,
   SyncedAuditLog,
+  SyncedOrder,
 } from "@/lib/types";
 
 interface DashboardShellProps {
@@ -63,6 +72,8 @@ interface DashboardShellProps {
   heartbeats: StoreHeartbeat[];
   initialSummaries: DailySummary[];
   initialAudits: SyncedAuditLog[];
+  initialOrders: SyncedOrder[];
+  initialActivityLogs: SyncedActivityLog[];
   initialFrom: string;
   initialTo: string;
   initialHistoryStart: string;
@@ -73,12 +84,13 @@ interface DashboardShellProps {
 type TabKey =
   | "overview"
   | "branches"
-  | "audits"
   | "zreadings"
   | "sales"
   | "items"
   | "crew"
-  | "payments";
+  | "payments"
+  | "reports"
+  | "activity";
 type PresetKey = "today" | "yesterday" | "7d" | "30d" | "custom";
 
 function shiftDate(dateStr: string, deltaDays: number): string {
@@ -100,6 +112,8 @@ export default function DashboardShell({
   heartbeats: initialHeartbeats,
   initialSummaries,
   initialAudits,
+  initialOrders,
+  initialActivityLogs,
   initialFrom,
   initialTo,
   initialHistoryStart,
@@ -119,6 +133,10 @@ export default function DashboardShell({
   const [heartbeats, setHeartbeats] =
     useState<StoreHeartbeat[]>(initialHeartbeats);
   const [audits, setAudits] = useState<SyncedAuditLog[]>(initialAudits);
+  const [orders, setOrders] = useState<SyncedOrder[]>(initialOrders);
+  const [activityLogs, setActivityLogs] =
+    useState<SyncedActivityLog[]>(initialActivityLogs);
+  const [selectedZRow, setSelectedZRow] = useState<DailySummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(initialLoadError || "");
   const [historyStart, setHistoryStart] = useState(initialHistoryStart);
@@ -196,6 +214,21 @@ export default function DashboardShell({
     );
   }, [audits, selectedStoreId]);
 
+  const filteredOrders = useMemo(() => {
+    return orders.filter(
+      (o) =>
+        (selectedStoreId === "all" || o.store_id === selectedStoreId) &&
+        o.business_date >= dateFrom &&
+        o.business_date <= dateTo,
+    );
+  }, [orders, selectedStoreId, dateFrom, dateTo]);
+
+  const filteredActivityLogs = useMemo(() => {
+    return activityLogs.filter(
+      (l) => selectedStoreId === "all" || l.store_id === selectedStoreId,
+    );
+  }, [activityLogs, selectedStoreId]);
+
   const totals = useMemo(() => {
     let netSales = 0;
     let grossSales = 0;
@@ -209,6 +242,14 @@ export default function DashboardShell({
     const topItemsMap = new Map<
       string,
       { name: string; qty: number; revenue: number }
+    >();
+    const productMixMap = new Map<
+      string,
+      { name: string; category: string; qty: number; revenue: number }
+    >();
+    const categoryMixMap = new Map<
+      string,
+      { category: string; qty: number; revenue: number }
     >();
     const crewMap = new Map<
       string,
@@ -255,6 +296,55 @@ export default function DashboardShell({
         topItemsMap.set(key, cur);
       }
 
+      const pmSource =
+        row.product_mix && row.product_mix.length > 0
+          ? row.product_mix
+          : (row.top_items || []).map((t) => ({
+              name: t.name,
+              category: "General",
+              qty: t.qty,
+              revenue: t.revenue,
+            }));
+      for (const item of pmSource) {
+        const cat = (item.category || "General").trim() || "General";
+        const key = `${(item.name || "").trim().toLowerCase()}::${cat.toLowerCase()}`;
+        if (!item.name) continue;
+        const cur = productMixMap.get(key) || {
+          name: item.name,
+          category: cat,
+          qty: 0,
+          revenue: 0,
+        };
+        cur.qty += Number(item.qty || 0);
+        cur.revenue += Number(item.revenue || 0);
+        productMixMap.set(key, cur);
+
+        if (!row.category_mix || row.category_mix.length === 0) {
+          const catKey = cat.toLowerCase();
+          const cCur = categoryMixMap.get(catKey) || {
+            category: cat,
+            qty: 0,
+            revenue: 0,
+          };
+          cCur.qty += Number(item.qty || 0);
+          cCur.revenue += Number(item.revenue || 0);
+          categoryMixMap.set(catKey, cCur);
+        }
+      }
+
+      for (const catRow of row.category_mix || []) {
+        const cat = (catRow.category || "General").trim() || "General";
+        const catKey = cat.toLowerCase();
+        const cCur = categoryMixMap.get(catKey) || {
+          category: cat,
+          qty: 0,
+          revenue: 0,
+        };
+        cCur.qty += Number(catRow.qty || 0);
+        cCur.revenue += Number(catRow.revenue || 0);
+        categoryMixMap.set(catKey, cCur);
+      }
+
       for (const crew of row.crew_performance || []) {
         const key = (crew.name || "").trim().toLowerCase();
         if (!key) continue;
@@ -284,6 +374,29 @@ export default function DashboardShell({
     const topItems = Array.from(topItemsMap.values())
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 10);
+
+    const pmRaw = Array.from(productMixMap.values()).sort(
+      (a, b) => b.revenue - a.revenue,
+    );
+    const totalPmQty = pmRaw.reduce((s, r) => s + r.qty, 0);
+    const totalPmRev = pmRaw.reduce((s, r) => s + r.revenue, 0);
+    const productMix: ProductMixRow[] = pmRaw.map((r) => ({
+      ...r,
+      qtyPct: totalPmQty > 0 ? (r.qty / totalPmQty) * 100 : 0,
+      pesoPct: totalPmRev > 0 ? (r.revenue / totalPmRev) * 100 : 0,
+    }));
+
+    const cmRaw = Array.from(categoryMixMap.values()).sort(
+      (a, b) => b.revenue - a.revenue,
+    );
+    const totalCmQty = cmRaw.reduce((s, r) => s + r.qty, 0);
+    const totalCmRev = cmRaw.reduce((s, r) => s + r.revenue, 0);
+    const categoryMix: CategoryMixRow[] = cmRaw.map((r) => ({
+      ...r,
+      qtyPct: totalCmQty > 0 ? (r.qty / totalCmQty) * 100 : 0,
+      pesoPct: totalCmRev > 0 ? (r.revenue / totalCmRev) * 100 : 0,
+    }));
+
     const topCrew = Array.from(crewMap.values())
       .sort((a, b) => b.net_sales - a.net_sales)
       .slice(0, 10);
@@ -311,6 +424,8 @@ export default function DashboardShell({
       paymentEntries,
       orderTypeEntries,
       topItems,
+      productMix,
+      categoryMix,
       topCrew,
     };
   }, [filteredSummaries, previousPeriodSummaries]);
@@ -328,7 +443,7 @@ export default function DashboardShell({
       const queryEnd = toVal > today ? toVal : today;
 
       const supabase = createClient();
-      const [sumRes, hbRes, auditRes] = await Promise.all([
+      const [sumRes, hbRes, auditRes, ordersRes, activityRes] = await Promise.all([
         supabase
           .from("daily_summaries")
           .select("*")
@@ -340,7 +455,19 @@ export default function DashboardShell({
           .from("synced_audit_logs")
           .select("*")
           .order("occurred_at", { ascending: false })
-          .limit(100),
+          .limit(500),
+        supabase
+          .from("synced_orders")
+          .select("*")
+          .gte("business_date", queryStart)
+          .lte("business_date", queryEnd)
+          .order("ordered_at", { ascending: false })
+          .limit(2000),
+        supabase
+          .from("synced_activity_logs")
+          .select("*")
+          .order("occurred_at", { ascending: false })
+          .limit(500),
       ]);
 
       if (sumRes.data) {
@@ -350,6 +477,9 @@ export default function DashboardShell({
       }
       if (hbRes.data) setHeartbeats(hbRes.data as StoreHeartbeat[]);
       if (auditRes.data) setAudits(auditRes.data as SyncedAuditLog[]);
+      if (ordersRes.data) setOrders(ordersRes.data as SyncedOrder[]);
+      if (activityRes.data)
+        setActivityLogs(activityRes.data as SyncedActivityLog[]);
       setLoadError(
         sumRes.error || hbRes.error || auditRes.error
           ? "Some data could not be refreshed. Try refreshing again."
@@ -453,18 +583,11 @@ export default function DashboardShell({
         "Review branch performance and see which stores need attention.",
     },
     {
-      key: "audits",
-      label: "Voids & Audits",
-      icon: ShieldAlert,
-      title: "Voids & audits",
-      description: "Review the latest synced activity from your point of sale.",
-    },
-    {
       key: "zreadings",
       label: "Z-Readings",
       icon: FileSpreadsheet,
       title: "Z-readings",
-      description: "Review daily closing totals and Z-counters by branch.",
+      description: "Review daily closing totals, Z-counters, and Z-reading output by branch.",
     },
     {
       key: "sales",
@@ -476,10 +599,10 @@ export default function DashboardShell({
     },
     {
       key: "items",
-      label: "Items",
+      label: "Items & Mix",
       icon: Boxes,
-      title: "Selling Items",
-      description: "Review synced item quantities and revenue.",
+      title: "Category & Product Mix",
+      description: "Review category mix and product mix (Qty vs Peso).",
       group: "reports",
     },
     {
@@ -496,6 +619,22 @@ export default function DashboardShell({
       icon: CreditCard,
       title: "Payments",
       description: "Review totals by payment method.",
+      group: "reports",
+    },
+    {
+      key: "reports",
+      label: "Misc Reports",
+      icon: FolderDown,
+      title: "Downloadable Reports",
+      description: "Export POS and BIR compliance reports (Excel & E-Journal).",
+      group: "reports",
+    },
+    {
+      key: "activity",
+      label: "Activity Logs",
+      icon: Activity,
+      title: "Activity Logs",
+      description: "Track synced system activities, user actions, and export to Excel.",
       group: "reports",
     },
   ] as const;
@@ -537,7 +676,7 @@ export default function DashboardShell({
   );
   const needsAttention = exceptions.length;
   const branchList = issuesOnly ? exceptions : branches;
-  const showDates = activeTab !== "audits";
+  const showDates = true;
   const datePresets = [
     { key: "today", label: "Today", days: 0 },
     { key: "yesterday", label: "Yesterday", days: 1 },
@@ -865,50 +1004,52 @@ export default function DashboardShell({
       )}
 
       {activeTab === "overview" && (
-        <div className="owner-insights">
-          <Breakdown
-            title="Payment Breakdown"
-            icon={CreditCard}
-            entries={totals.paymentEntries}
-          />
-          <Rankings
-            title="Top Selling Items"
-            icon={Star}
-            nameLabel="Item"
-            countLabel="Qty"
-            amountLabel="Revenue"
-            entries={totals.topItems
-              .slice(0, 5)
-              .map((item) => [item.name, item.qty, item.revenue])}
-            onViewAll={() => openTab("items")}
-          />
-          <Rankings
-            title="Top Performing Crew"
-            icon={Users}
-            nameLabel="Crew"
-            countLabel="Orders"
-            amountLabel="Net Sales"
-            entries={totals.topCrew
-              .slice(0, 5)
-              .map((crew) => [crew.name, crew.orders, crew.net_sales])}
-            onViewAll={() => openTab("crew")}
-          />
-        </div>
+        <>
+          <div className="owner-insights">
+            <Breakdown
+              title="Payment Breakdown"
+              icon={CreditCard}
+              entries={totals.paymentEntries}
+            />
+            <Rankings
+              title="Top Selling Items"
+              icon={Star}
+              nameLabel="Item"
+              countLabel="Qty"
+              amountLabel="Revenue"
+              entries={totals.topItems
+                .slice(0, 5)
+                .map((item) => [item.name, item.qty, item.revenue])}
+              onViewAll={() => openTab("items")}
+            />
+            <Rankings
+              title="Top Performing Crew"
+              icon={Users}
+              nameLabel="Crew"
+              countLabel="Orders"
+              amountLabel="Net Sales"
+              entries={totals.topCrew
+                .slice(0, 5)
+                .map((crew) => [crew.name, crew.orders, crew.net_sales])}
+              onViewAll={() => openTab("crew")}
+            />
+          </div>
+          <div className="owner-mix-row">
+            <CategoryMixPanel rows={totals.categoryMix} compact />
+            <ProductMixPanel
+              rows={totals.productMix}
+              compact
+              onViewAll={() => openTab("items")}
+            />
+          </div>
+        </>
       )}
 
       {activeTab === "items" && (
-        <Rankings
-          title="Top 10 Selling Items"
-          icon={Star}
-          nameLabel="Item"
-          countLabel="Qty"
-          amountLabel="Revenue"
-          entries={totals.topItems.map((item) => [
-            item.name,
-            item.qty,
-            item.revenue,
-          ])}
-        />
+        <div className="owner-mix-stack">
+          <CategoryMixPanel rows={totals.categoryMix} />
+          <ProductMixPanel rows={totals.productMix} />
+        </div>
       )}
       {activeTab === "crew" && (
         <Rankings
@@ -1143,56 +1284,32 @@ export default function DashboardShell({
         </Panel>
       )}
 
-      {activeTab === "audits" && (
-        <Panel
-          title="Recent audit events"
-          description={
-            filteredAudits.length
-              ? `${filteredAudits.length} events for the selected branch scope`
-              : undefined
+      {activeTab === "reports" && (
+        <MiscReportsPanel
+          summaries={filteredSummaries}
+          orders={filteredOrders}
+          audits={filteredAudits}
+          productMix={totals.productMix}
+          categoryMix={totals.categoryMix}
+          storeById={storeById}
+          from={dateFrom}
+          to={dateTo}
+          period={period}
+          branchLabel={
+            selectedStoreId === "all"
+              ? `All Branches (${stores.length})`
+              : storeById.get(selectedStoreId)?.name || "Branch"
           }
-        >
-          {filteredAudits.length ? (
-            <Table name="Recent audit events">
-              <thead>
-                <tr>
-                  <th scope="col">Date and time</th>
-                  <th scope="col">Branch</th>
-                  <th scope="col">Event</th>
-                  <th scope="col">Order</th>
-                  <th scope="col">Actor</th>
-                  <th scope="col">Reason</th>
-                  <th scope="col" className="numeric">
-                    Amount
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredAudits.map((log) => (
-                  <tr key={log.id}>
-                    <td className="nowrap">
-                      <time dateTime={log.occurred_at}>
-                        {formatManilaTime(log.occurred_at)}
-                      </time>
-                    </td>
-                    <td>{storeById.get(log.store_id)?.name || log.store_id}</td>
-                    <th scope="row" className="event-name">
-                      {log.event_type.replace(/[_-]/g, " ")}
-                    </th>
-                    <td>{log.order_no || "–"}</td>
-                    <td>{log.actor_name || "–"}</td>
-                    <td>{log.reason || "–"}</td>
-                    <td className="numeric">{formatPHP(log.amount)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          ) : (
-            <EmptyState icon={ShieldAlert} title="No audit events">
-              Events appear here after the selected branches sync.
-            </EmptyState>
-          )}
-        </Panel>
+        />
+      )}
+
+      {activeTab === "activity" && (
+        <ActivityLogsPanel
+          logs={filteredActivityLogs}
+          storeById={storeById}
+          from={dateFrom}
+          to={dateTo}
+        />
       )}
 
       {activeTab === "zreadings" && (
@@ -1223,6 +1340,7 @@ export default function DashboardShell({
                     VAT
                   </th>
                   <th scope="col">Last Z-read</th>
+                  <th scope="col">Output</th>
                 </tr>
               </thead>
               <tbody>
@@ -1249,6 +1367,16 @@ export default function DashboardShell({
                         ? formatManilaTime(row.latest_z_timestamp)
                         : "–"}
                     </td>
+                    <td className="nowrap">
+                      <button
+                        type="button"
+                        className="button zreading-view-btn"
+                        onClick={() => setSelectedZRow(row)}
+                      >
+                        <Eye size={14} aria-hidden="true" />
+                        View Z-Reading
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1263,6 +1391,17 @@ export default function DashboardShell({
           )}
         </Panel>
       )}
+      <ZReadingModal
+        row={selectedZRow}
+        branchName={
+          selectedZRow
+            ? storeById.get(selectedZRow.store_id)?.name ||
+              selectedZRow.store_name ||
+              selectedZRow.store_id
+            : ""
+        }
+        onClose={() => setSelectedZRow(null)}
+      />
     </PortalFrame>
   );
 }

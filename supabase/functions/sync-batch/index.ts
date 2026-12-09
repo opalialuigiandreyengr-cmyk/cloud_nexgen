@@ -21,6 +21,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const ordersInput = Array.isArray(body?.orders) ? body.orders : [];
     const logsInput = Array.isArray(body?.audit_logs) ? body.audit_logs : [];
+    const activityInput = Array.isArray(body?.activity_logs) ? body.activity_logs : [];
     const nowIso = new Date().toISOString();
 
     let ordersSynced = 0;
@@ -84,6 +85,35 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    let activityLogsSynced = 0;
+    if (activityInput.length > 0) {
+      const activityRows = activityInput.map((a: Record<string, unknown>) => ({
+        org_id: store.orgId,
+        store_id: store.storeId,
+        local_log_id: Math.trunc(Number(a.local_log_id ?? 0)),
+        trxn_no: String(a.trxn_no || ""),
+        event_type: String(a.event_type || "ACTIVITY"),
+        description: String(a.description || ""),
+        actor_name: String(a.actor_name || ""),
+        order_no: String(a.order_no || ""),
+        reference_no: String(a.reference_no || ""),
+        date_range: String(a.date_range || ""),
+        details: (a.details && typeof a.details === "object") ? a.details : {},
+        occurred_at: String(a.occurred_at || nowIso),
+        synced_at: nowIso,
+      })).filter((r: { local_log_id: number }) => r.local_log_id > 0);
+
+      if (activityRows.length > 0) {
+        const { error: actErr } = await supabase
+          .from("synced_activity_logs")
+          .upsert(activityRows, { onConflict: "store_id,local_log_id" });
+        if (actErr) {
+          return jsonResponse({ ok: false, error: actErr.message }, 500);
+        }
+        activityLogsSynced = activityRows.length;
+      }
+    }
+
     await supabase.from("store_heartbeats").upsert(
       {
         store_id: store.storeId,
@@ -101,6 +131,7 @@ Deno.serve(async (req: Request) => {
       store_id: store.storeId,
       orders_synced: ordersSynced,
       audit_logs_synced: auditLogsSynced,
+      activity_logs_synced: activityLogsSynced,
       synced_at: nowIso,
     });
   } catch (err) {

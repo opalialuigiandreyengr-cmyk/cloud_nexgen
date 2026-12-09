@@ -775,3 +775,312 @@
     min-block-size: 2.75rem;
   }
 }
+
+
+/* Mix panels (Category Mix & Product Mix Qty vs Peso) */
+.owner-mix-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.owner-mix-stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.mix-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.mix-sort-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--surface-subtle, #f7f8fa);
+}
+
+.mix-sort-switch button {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.mix-sort-switch button[aria-pressed="true"] {
+  background: var(--surface, #fff);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.mix-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface, #fff);
+  color: var(--ink-muted);
+}
+
+.mix-search input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 0.85rem;
+  color: var(--ink);
+  min-width: 11rem;
+}
+
+.activity-event-select {
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface, #fff);
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+
+.mix-compare-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.875rem;
+}
+
+.mix-compare-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.mix-compare-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.mix-compare-values strong {
+  color: var(--ink);
+}
+
+.mix-dual-bars {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.mix-bar-row {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.mix-bar-label {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mix-bar-track {
+  display: block;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.mix-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.mix-bar-fill.peso {
+  background: #13842c;
+}
+
+.mix-bar-fill.qty {
+  background: #2563eb;
+}
+
+.category-pill {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ink-muted);
+}
+
+/* Misc Downloadable Reports */
+.misc-reports-stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.misc-cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16.5rem, 1fr));
+  gap: 0.875rem;
+}
+
+.misc-cloud-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.875rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface, #fff);
+}
+
+.misc-cloud-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.misc-cloud-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  border-radius: 0.5rem;
+  background: rgba(19, 132, 44, 0.1);
+  color: #13842c;
+}
+
+.misc-cloud-card-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.misc-cloud-card-head p {
+  margin: 0.2rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.misc-cloud-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.misc-format-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: rgba(15, 23, 42, 0.05);
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.375rem;
+}
+
+/* Z-Reading Output Modal */
+.zreading-view-btn {
+  padding: 0.325rem 0.65rem;
+  font-size: 0.8125rem;
+}
+
+.zreading-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: var(--surface, #fff);
+  color: var(--ink);
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.24);
+  margin: auto;
+}
+
+.zreading-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.zreading-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.zreading-modal-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.zreading-modal-head p {
+  margin: 0.2rem 0 0;
+  font-size: 0.825rem;
+  color: var(--ink-muted);
+}
+
+.zreading-close {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 0.25rem;
+  border-radius: 0.375rem;
+}
+
+.zreading-modal-body {
+  padding: 1rem 1.25rem;
+  background: #f1f5f9;
+  overflow-y: auto;
+  max-height: 60vh;
+}
+
+.zr-paper {
+  margin: 0 auto;
+  padding: 1.125rem 1rem;
+  background: #fff;
+  color: #111827;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.375rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.zreading-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.875rem 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 960px) {
+  .owner-mix-row {
+    grid-template-columns: 1fr;
+  }
+}

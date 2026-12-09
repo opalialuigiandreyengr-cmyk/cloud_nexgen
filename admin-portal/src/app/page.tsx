@@ -9,7 +9,9 @@ import type {
   Organization,
   Store,
   StoreHeartbeat,
+  SyncedActivityLog,
   SyncedAuditLog,
+  SyncedOrder,
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +41,7 @@ export default async function HomePage({
   const ytdStart = `${today.slice(0, 4)}-01-01`;
   const historyStart = [ytdStart, getManilaDateString(-59)].sort()[0];
 
-  const [orgRes, storesRes, hbRes, sumRes, auditRes] = await Promise.all([
+  const [orgRes, storesRes, hbRes, sumRes, auditRes, ordersRes, activityRes] = await Promise.all([
     supabase.from("organizations").select("id, name, slug, status").limit(1),
     supabase
       .from("stores")
@@ -56,7 +58,19 @@ export default async function HomePage({
       .from("synced_audit_logs")
       .select("*")
       .order("occurred_at", { ascending: false })
-      .limit(100),
+      .limit(500),
+    supabase
+      .from("synced_orders")
+      .select("*")
+      .gte("business_date", historyStart)
+      .lte("business_date", today)
+      .order("ordered_at", { ascending: false })
+      .limit(2000),
+    supabase
+      .from("synced_activity_logs")
+      .select("*")
+      .order("occurred_at", { ascending: false })
+      .limit(500),
   ]);
 
   const organization =
@@ -65,6 +79,8 @@ export default async function HomePage({
   const heartbeats = (hbRes.data || []) as StoreHeartbeat[];
   const summaries = (sumRes.data || []) as DailySummary[];
   const audits = (auditRes.data || []) as SyncedAuditLog[];
+  const orders = (ordersRes.data || []) as SyncedOrder[];
+  const activityLogs = (activityRes.data || []) as SyncedActivityLog[];
 
   return (
     <DashboardShell
@@ -76,6 +92,8 @@ export default async function HomePage({
       heartbeats={heartbeats}
       initialSummaries={summaries}
       initialAudits={audits}
+      initialOrders={orders}
+      initialActivityLogs={activityLogs}
       initialFrom={getManilaDateString(-29)}
       initialTo={today}
       initialHistoryStart={historyStart}
